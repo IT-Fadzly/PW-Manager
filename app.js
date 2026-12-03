@@ -1,0 +1,694 @@
+/* KeyVault: local-first encrypted password manager.
+ *
+ * Crypto design
+ *  - A random 256-bit Data Encryption Key (DEK) encrypts the vault contents with AES-256-GCM.
+ *  - The DEK is "wrapped" (encrypted) separately by each unlock method:
+ *      pw    : HKDF(PBKDF2-SHA256(password, 600k iterations))
+ *      key   : HKDF(security-key PRF / hmac-secret output)            -- key + PIN
+ *      pwkey : HKDF(PBKDF2(password) || PRF output)                   -- key + PIN + password
+ *      rec   : HKDF(PBKDF2(recovery code))
+ *  - Every wrapper and the data blob are AES-GCM sealed with authenticated data binding them to their id.
+ *  - The security key's PRF secret never leaves the key without user verification (PIN / biometric).
+ */
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const enc = new TextEncoder(), dec = new TextDecoder();
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64u = buf => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => unb64(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+const concat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const STORE = 'keyvault.v1', PREFS = 'keyvault.prefs';
+const PBKDF2_ITER = 600000, REC_ITER = 210000;
+const S = { vault: null, dek: null, key: null, items: [], idle: null, hiddenAt: 0, editing: null };
+let prefs = { autolock: 5 };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS) || '{}')); } catch {}
+const savePrefs = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} };
+
+/* ---------------- storage ---------------- */
+function loadVault() { try { const s = localStorage.getItem(STORE); return s ? JSON.parse(s) : null; } catch { return null; } }
+function writeVault(v) { localStorage.setItem(STORE, JSON.stringify(v)); }
+
+/* ---------------- crypto ---------------- */
+async function pbkdf2(secret, salt, iter) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, k, 256));
+}
+async function hkdf(ikm, salt, info) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(info) }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(key, bytes, aad) {
+  const iv = rnd(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, key, bytes);
+  return { iv: b64(iv), ct: b64(ct) };
+}
+async function unseal(key, box, aad) {
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv), additionalData: aad, tagLength: 128 }, key, unb64(box.ct)));
+}
+const wAad = w => enc.encode(`keyvault1|${w.type}|${w.id}`);
+const dAad = v => enc.encode(`keyvault1|data|${v.vid}`);
+const newKdf = () => ({ alg: 'PBKDF2-SHA256', salt: b64(rnd(16)), iter: PBKDF2_ITER });
+const pwIkm = (pw, kdf = S.vault.kdf) => pbkdf2(pw.normalize('NFKC'), unb64(kdf.salt), kdf.iter);
+const normCode = c => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+async function makeWrapper(type, ikm, extra = {}, dek = S.dek) {
+  const w = { id: b64u(rnd(9)), type, salt: b64(rnd(16)), created: Date.now(), ...extra };
+  const kek = await hkdf(ikm, unb64(w.salt), 'keyvault1-kek-' + type);
+  w.box = await seal(kek, dek, wAad(w));
+  return w;
+}
+async function tryWrapper(w, ikm) {
+  try { const kek = await hkdf(ikm, unb64(w.salt), 'keyvault1-kek-' + w.type); return await unseal(kek, w.box, wAad(w)); }
+  catch { return null; }
+}
+async function makeRecovery(code) {
+  const rsalt = b64(rnd(16));
+  return makeWrapper('rec', await pbkdf2(normCode(code), unb64(rsalt), REC_ITER), { rsalt, riter: REC_ITER });
+}
+function newRecoveryCode() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols -> 5 bits each, unbiased
+  const c = Array.from(rnd(25), b => A[b & 31]).join('');
+  return c.match(/.{5}/g).join('-');
+}
+async function useDek(bytes) {
+  S.dek = bytes;
+  S.key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function persist() {
+  const v = S.vault;
+  // wrapper metadata is bound inside the authenticated payload so a tampered backup can't swap unlock methods
+  const meta = { wupd: v.wupd || 0, wids: v.wrappers.map(w => w.id).sort(), kdfSalt: v.kdf.salt };
+  v.data = await seal(S.key, enc.encode(JSON.stringify({ items: S.items, meta })), dAad(v));
+  v.updated = Date.now();
+  writeVault(v);
+}
+const touchWrappers = () => { S.vault.wupd = Date.now(); };
+const wr = (...types) => S.vault.wrappers.filter(w => types.includes(w.type));
+
+/* ---------------- WebAuthn / security key (PRF = CTAP2 hmac-secret) ---------------- */
+const webauthnOK = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+async function registerKey(label) {
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'KeyVault' },
+    user: { id: rnd(16), name: label, displayName: label },
+    challenge: rnd(32),
+    pubKeyCredParams: [{ type: 'public-key', alg: -8 }, { type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { residentKey: 'discouraged', requireResidentKey: false, userVerification: 'required' },
+    excludeCredentials: wr('key', 'pwkey').map(w => ({ type: 'public-key', id: unb64u(w.cred) })),
+    hints: ['security-key'],
+    timeout: 120000,
+    extensions: { prf: {} },
+  } });
+  const ext = cred.getClientExtensionResults();
+  if (!ext.prf || ext.prf.enabled === false)
+    throw new Error('This key or browser does not support the PRF (hmac-secret) extension, so it cannot be used for encryption.');
+  return b64u(cred.rawId);
+}
+async function keyPRF(ws) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: rnd(32),
+    allowCredentials: ws.map(w => ({ type: 'public-key', id: unb64u(w.cred) })),
+    userVerification: 'required',
+    hints: ['security-key'],
+    timeout: 120000,
+    extensions: { prf: { evalByCredential: Object.fromEntries(ws.map(w => [w.cred, { first: unb64(w.prfSalt) }])) } },
+  } });
+  const first = a.getClientExtensionResults().prf?.results?.first;
+  if (!first) throw new Error('The key did not return its secret. This browser may not support PRF with security keys.');
+  return { cred: b64u(a.rawId), prf: new Uint8Array(first) };
+}
+function keyErr(e) {
+  if (e?.name === 'NotAllowedError') return 'Cancelled or timed out.';
+  if (e?.name === 'InvalidStateError') return 'That key is already registered.';
+  if (e?.name === 'SecurityError') return 'Security keys need HTTPS (or localhost).';
+  return e?.message || String(e);
+}
+
+/* ---------------- UI helpers ---------------- */
+function show(id) { for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== id; window.scrollTo(0, 0); }
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms); }
+function busy(on, text = 'Working…') { $('#busy').hidden = !on; $('#busy-t').textContent = text; }
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k);
+  return e;
+}
+function ask(title, fields = [], { ok = 'OK', danger = false, text = '', cancel = 'Cancel' } = {}) {
+  return new Promise(resolve => {
+    const d = $('#dlg'), f = el('form', { class: 'card' }), inputs = {};
+    f.append(el('h2', {}, title));
+    if (text) f.append(el('p', { class: 'muted' }, text));
+    for (const fl of fields) {
+      let i;
+      if (fl.type === 'select') i = el('select', { name: fl.name }, fl.options.map(o => el('option', { value: o.value }, o.label)));
+      else i = el('input', { name: fl.name, type: fl.type || 'text', autocomplete: fl.autocomplete || 'off', required: !!fl.required, value: fl.value ?? null, placeholder: fl.placeholder ?? null, autocapitalize: 'off', spellcheck: 'false' });
+      inputs[fl.name] = i;
+      f.append(el('label', {}, fl.label, i));
+      if (fl.hint) f.append(el('p', { class: 'hint' }, fl.hint));
+    }
+    const c = el('button', { type: 'button', class: 'btn ghost' }, cancel);
+    const o = el('button', { type: 'submit', class: 'btn ' + (danger ? 'danger' : 'primary') }, ok);
+    f.append(el('div', { class: 'row' }, el('span', { class: 'grow' }), cancel ? c : null, o));
+    let done = false;
+    const finish = v => { if (done) return; done = true; if (d.open) d.close(); resolve(v); };
+    c.onclick = () => finish(null);
+    f.onsubmit = e => { e.preventDefault(); const out = {}; for (const [k, i] of Object.entries(inputs)) out[k] = i.value; finish(out); };
+    d.onclose = () => { if (!d.open) finish(null); }; // ignore a stale close event from a previous dialog
+    d.replaceChildren(f); d.showModal();
+    (f.querySelector('input,select') || o).focus();
+  });
+}
+const confirmBox = (title, text, ok = 'Confirm', danger = true) => ask(title, [], { ok, danger, text }).then(r => !!r);
+
+function strength(p) {
+  if (!p) return 0;
+  let pool = 0;
+  if (/[a-z]/.test(p)) pool += 26; if (/[A-Z]/.test(p)) pool += 26; if (/\d/.test(p)) pool += 10; if (/[^A-Za-z0-9]/.test(p)) pool += 33;
+  let bits = p.length * Math.log2(pool || 1);
+  bits *= Math.min(1, new Set(p).size / Math.max(4, p.length * 0.5));
+  if (/^(password|qwerty|123456|letmein|admin|welcome)/i.test(p)) bits = Math.min(bits, 15);
+  return Math.round(bits);
+}
+function meter(barEl, textEl, p) {
+  const b = strength(p);
+  const [w, c, t] = !p ? [0, 'transparent', ''] : b < 45 ? [25, 'var(--danger)', 'Weak'] : b < 65 ? [50, 'var(--warn)', 'Fair'] : b < 85 ? [75, 'var(--ok)', 'Good'] : [100, 'var(--ok)', 'Strong'];
+  barEl.style.width = w + '%'; barEl.style.background = c;
+  if (textEl) textEl.textContent = p ? `${t} (~${b} bits)` : 'Use 12+ characters, or a passphrase of 4+ random words.';
+}
+function genPassword(len, o) {
+  const sets = [];
+  if (o.lower) sets.push('abcdefghijkmnopqrstuvwxyz');
+  if (o.upper) sets.push('ABCDEFGHJKLMNPQRSTUVWXYZ');
+  if (o.digits) sets.push('23456789');
+  if (o.symbols) sets.push('!@#$%^&*-_=+?.:;~');
+  if (!sets.length) return '';
+  const all = sets.join('');
+  const lim = 256 - (256 % all.length);
+  const pick = () => { let b; do { b = rnd(1)[0]; } while (b >= lim); return all[b % all.length]; };
+  let out;
+  do { out = Array.from({ length: len }, pick); } while (!sets.every(s => out.some(c => s.includes(c))));
+  return out.join('');
+}
+let clipTimer;
+async function copy(text, what = 'Copied') {
+  if (!text) return toast('Nothing to copy');
+  try { await navigator.clipboard.writeText(text); } catch { return toast('Clipboard not available'); }
+  toast(`${what}. Clipboard clears in 30 s`);
+  clearTimeout(clipTimer);
+  clipTimer = setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000);
+}
+function download(name, text, type) {
+  const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* ---------------- setup ---------------- */
+$('#s-pw1').addEventListener('input', e => meter($('#s-meter'), $('#s-meter-t'), e.target.value));
+$('#setupForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const p1 = $('#s-pw1').value, p2 = $('#s-pw2').value, err = $('#s-err');
+  err.textContent = '';
+  if (p1.length < 10) return (err.textContent = 'Use at least 10 characters.');
+  if (p1 !== p2) return (err.textContent = 'Passwords do not match.');
+  if (strength(p1) < 45 && !(await confirmBox('Weak password', 'This password is easy to guess. Your vault is only as strong as your master password. Use it anyway?', 'Use anyway'))) return;
+  busy(true, 'Creating vault…');
+  try {
+    await useDek(rnd(32));
+    S.vault = { format: 'keyvault', v: 1, vid: b64u(rnd(12)), kdf: newKdf(), wrappers: [], created: Date.now(), wupd: Date.now() };
+    S.vault.wrappers.push(await makeWrapper('pw', await pwIkm(p1)));
+    const code = newRecoveryCode();
+    S.vault.wrappers.push(await makeRecovery(code));
+    S.items = [];
+    await persist();
+    $('#setupForm').reset(); meter($('#s-meter'), $('#s-meter-t'), '');
+    navigator.storage?.persist?.().catch(() => {});
+    showRecovery(code, () => { enterVault(); toast('Vault created. Add a security key in Settings.', 4000); });
+  } catch (x) { err.textContent = 'Failed: ' + x.message; }
+  busy(false);
+});
+function showRecovery(code, next) {
+  $('#r-code').textContent = code; $('#r-ok').checked = false; $('#r-done').disabled = true;
+  $('#r-copy').onclick = () => copy(code, 'Recovery code copied');
+  $('#r-ok').onchange = e => ($('#r-done').disabled = !e.target.checked);
+  $('#r-done').onclick = () => { $('#r-code').textContent = ''; next(); };
+  show('recovery');
+}
+
+/* ---------------- lock / unlock ---------------- */
+function showLock(msg = '') {
+  const hasPw = wr('pw').length > 0, keys = wr('key', 'pwkey'), needsPwWithKey = wr('pwkey').length > 0;
+  $('#l-pw-wrap').hidden = !hasPw && !needsPwWithKey;
+  $('#l-unlock').hidden = !hasPw;
+  $('#l-key').hidden = !keys.length;
+  $('#l-key').classList.toggle('primary', !hasPw);
+  $('#l-sub').textContent = !hasPw ? (needsPwWithKey ? 'Enter your password, then tap your security key' : 'Tap your security key to unlock') : keys.length ? 'Enter your master password or use your security key' : 'Enter your master password';
+  $('#l-err').textContent = msg;
+  $('#l-pw').value = '';
+  show('lock');
+  if (hasPw || needsPwWithKey) setTimeout(() => $('#l-pw').focus(), 50);
+}
+async function finishUnlock(dekBytes, how) {
+  await useDek(dekBytes);
+  try {
+    S.items = S.vault.data ? JSON.parse(dec.decode(await unseal(S.key, S.vault.data, dAad(S.vault)))).items : [];
+  } catch { lock(); throw new Error('Vault data is corrupted or was tampered with.'); }
+  $('#l-pw').value = '';
+  enterVault();
+  if (how === 'rec') {
+    toast('Unlocked with recovery code', 3500);
+    if (await confirmBox('Set a new master password?', 'You unlocked with your recovery code. You may want to set a new master password and generate a new recovery code.', 'Change password', false)) changePassword();
+  }
+}
+async function failDelay() { await sleep(700); }
+
+$('#lockForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pw = $('#l-pw').value;
+  if (!wr('pw').length) return unlockWithKey();
+  if (!pw) return;
+  busy(true, 'Unlocking…');
+  try {
+    const ikm = await pwIkm(pw);
+    for (const w of wr('pw')) { const d = await tryWrapper(w, ikm); if (d) { busy(false); return await finishUnlock(d, 'pw'); } }
+    await failDelay();
+    $('#l-err').textContent = 'Wrong password.';
+    $('#l-pw').select();
+  } catch (x) { $('#l-err').textContent = x.message; }
+  busy(false);
+});
+$('#l-key').addEventListener('click', () => unlockWithKey());
+async function unlockWithKey() {
+  $('#l-err').textContent = '';
+  const ws = wr('key', 'pwkey');
+  if (!ws.length) return;
+  if (!webauthnOK()) return ($('#l-err').textContent = 'Security keys need HTTPS and a modern browser.');
+  let pw = $('#l-pw').value;
+  if (!wr('key').length && !pw) { $('#l-err').textContent = 'Enter your password first.'; return $('#l-pw').focus(); }
+  try {
+    toast('Insert or tap your security key…', 4000);
+    const { cred, prf } = await keyPRF(ws);
+    const w = ws.find(x => x.cred === cred);
+    if (!w) throw new Error('Unknown key.');
+    let ikm = prf;
+    if (w.type === 'pwkey') {
+      if (!pw) pw = (await ask('Password required', [{ name: 'pw', label: 'Master password', type: 'password', autocomplete: 'current-password' }], { ok: 'Unlock', text: `“${w.label}” is set up to need your password as well.` }))?.pw;
+      if (!pw) return;
+      busy(true, 'Unlocking…');
+      ikm = concat(await pwIkm(pw), prf);
+    }
+    const d = await tryWrapper(w, ikm);
+    busy(false);
+    if (!d) { await failDelay(); return ($('#l-err').textContent = w.type === 'pwkey' ? 'Wrong password.' : 'Key secret did not match.'); }
+    await finishUnlock(d, 'key');
+  } catch (x) { busy(false); $('#l-err').textContent = keyErr(x); }
+}
+$('#l-rec').addEventListener('click', async () => {
+  const r = await ask('Recovery code', [{ name: 'c', label: 'Recovery code', placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX' }], { ok: 'Unlock' });
+  if (!r?.c) return;
+  busy(true, 'Checking code…');
+  try {
+    for (const w of wr('rec')) {
+      const d = await tryWrapper(w, await pbkdf2(normCode(r.c), unb64(w.rsalt), w.riter));
+      if (d) { busy(false); return await finishUnlock(d, 'rec'); }
+    }
+    await failDelay();
+    $('#l-err').textContent = 'Invalid recovery code.';
+  } catch (x) { $('#l-err').textContent = x.message; }
+  busy(false);
+});
+
+function lock() {
+  if (S.dek) S.dek.fill(0);
+  S.dek = S.key = null; S.items = []; S.editing = null;
+  clearTimeout(S.idle);
+  if ($('#edit').open) $('#edit').close();
+  if ($('#dlg').open) $('#dlg').close();
+  $('#list').replaceChildren(); $('#q').value = '';
+  $('#editForm').reset();
+  if (S.vault) showLock(); else show('setup');
+}
+$('#b-lock').addEventListener('click', lock);
+
+/* ---------------- auto-lock ---------------- */
+function bumpIdle() {
+  if (!S.key) return;
+  clearTimeout(S.idle);
+  S.idle = setTimeout(() => { lock(); toast('Locked after inactivity'); }, prefs.autolock * 60000);
+}
+['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev => addEventListener(ev, bumpIdle, { passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) S.hiddenAt = Date.now();
+  else if (S.key && S.hiddenAt && Date.now() - S.hiddenAt > prefs.autolock * 60000) lock();
+});
+
+/* ---------------- vault list ---------------- */
+const live = () => S.items.filter(i => !i.deleted);
+function enterVault() { renderList(); show('app'); bumpIdle(); }
+function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function renderList() {
+  const q = $('#q').value.trim().toLowerCase();
+  const items = live()
+    .filter(i => !q || [i.title, i.user, i.url, i.notes].some(x => (x || '').toLowerCase().includes(q)))
+    .sort((a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }));
+  const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
+  const userSvg = () => svgEl('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>');
+  const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
+  $('#list').replaceChildren(...items.map(i => {
+    const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
+    av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
+    return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
+      av,
+      el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null), el('span', {}, i.user || i.url || '')),
+      i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
+      i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
+  }));
+  $('#empty').hidden = live().length > 0;
+  $('#empty').textContent = live().length ? '' : 'No entries yet. Tap + to add one.';
+  if (live().length && !items.length) { $('#empty').hidden = false; $('#empty').textContent = 'No matches.'; }
+}
+function svgEl(inner) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  for (const part of inner.match(/<[^>]+>/g)) {
+    const m = part.match(/<(\w+)\s([^/]*)\/>/);
+    const n = document.createElementNS('http://www.w3.org/2000/svg', m[1]);
+    for (const a of m[2].matchAll(/([\w-]+)="([^"]*)"/g)) n.setAttribute(a[1], a[2]);
+    s.append(n);
+  }
+  return s;
+}
+$('#q').addEventListener('input', renderList);
+$('#b-add').addEventListener('click', () => openEditor(null));
+
+/* ---------------- editor ---------------- */
+function regen() { $('#g-out').textContent = genPassword(+$('#g-len').value, { lower: $('#g-lower').checked, upper: $('#g-upper').checked, digits: $('#g-digits').checked, symbols: $('#g-symbols').checked }); }
+['g-lower', 'g-upper', 'g-digits', 'g-symbols'].forEach(id => $('#' + id).addEventListener('change', regen));
+$('#g-len').addEventListener('input', e => { $('#g-len-v').textContent = e.target.value; regen(); });
+$('#g-new').addEventListener('click', regen);
+$('#g-use').addEventListener('click', () => { $('#e-pass').value = $('#g-out').textContent; $('#e-pass').type = 'text'; meter($('#e-meter'), null, $('#e-pass').value); });
+$('#gen').addEventListener('toggle', e => e.target.open && regen());
+$('#e-pass').addEventListener('input', e => meter($('#e-meter'), null, e.target.value));
+$('#e-eye').addEventListener('click', () => { const p = $('#e-pass'); p.type = p.type === 'password' ? 'text' : 'password'; });
+document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copy($('#' + b.dataset.copy).value, b.dataset.copy === 'e-pass' ? 'Password copied' : 'Username copied')));
+$('#e-cancel').addEventListener('click', () => $('#edit').close());
+
+function openEditor(item) {
+  S.editing = item;
+  $('#editForm').reset();
+  $('#e-h').textContent = item ? 'Edit entry' : 'New entry';
+  $('#e-title').value = item?.title || '';
+  $('#e-user').value = item?.user || '';
+  $('#e-pass').value = item?.pass || ''; $('#e-pass').type = 'password';
+  $('#e-url').value = item?.url || '';
+  $('#e-notes').value = item?.notes || '';
+  $('#e-fav').checked = !!item?.fav;
+  $('#e-del').hidden = !item;
+  $('#e-meta').textContent = item ? `Last changed ${new Date(item.updated).toLocaleString()}` : '';
+  $('#gen').open = !item;
+  if (!item) { regen(); $('#e-pass').value = $('#g-out').textContent; }
+  meter($('#e-meter'), null, $('#e-pass').value);
+  $('#edit').showModal();
+  if (!item) $('#e-title').focus();
+}
+$('#editForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const now = Date.now();
+  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: $('#e-url').value.trim(), notes: $('#e-notes').value, fav: $('#e-fav').checked };
+  const it = S.editing;
+  if (it) {
+    if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
+    Object.assign(it, data, { updated: now });
+  } else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
+  try { await persist(); $('#edit').close(); renderList(); toast('Saved'); }
+  catch (x) { toast('Save failed: ' + x.message, 5000); }
+});
+$('#e-del').addEventListener('click', async () => {
+  const it = S.editing;
+  if (!it || !(await confirmBox('Delete entry?', `“${it.title}” will be permanently deleted.`, 'Delete'))) return;
+  // keep a tombstone so deletions sync to other devices
+  for (const k of Object.keys(it)) if (!['id', 'created'].includes(k)) delete it[k];
+  Object.assign(it, { deleted: true, updated: Date.now() });
+  await persist(); $('#edit').close(); renderList(); toast('Deleted');
+});
+
+/* ---------------- settings ---------------- */
+$('#b-settings').addEventListener('click', () => { renderSettings(); show('settings'); });
+$('#st-back').addEventListener('click', () => { renderList(); show('app'); });
+function renderSettings() {
+  const ks = wr('key', 'pwkey');
+  $('#keys').replaceChildren(...ks.map(w => el('li', {},
+    el('div', {}, el('b', {}, w.label), el('small', {}, `Added ${new Date(w.created).toLocaleDateString()}`)),
+    el('span', { class: 'badge' }, w.type === 'pwkey' ? 'key + password' : 'key + PIN'),
+    el('button', { class: 'btn danger ghost', onclick: () => removeKey(w) }, 'Remove'))));
+  if (!ks.length) $('#keys').append(el('li', { class: 'muted' }, 'No keys registered yet.'));
+  $('#st-addkey').disabled = !webauthnOK();
+  $('#st-require').checked = !wr('pw').length;
+  $('#st-autolock').value = String(prefs.autolock);
+  $('#st-info').textContent = `${live().length} entries · vault ${S.vault.vid.slice(0, 8)} · ${webauthnOK() ? 'security keys supported here' : 'security keys unavailable (needs HTTPS)'}`;
+}
+$('#st-autolock').addEventListener('change', e => { prefs.autolock = +e.target.value; savePrefs(); bumpIdle(); });
+
+async function newPassword(title = 'Choose a master password') {
+  for (;;) {
+    const r = await ask(title, [
+      { name: 'a', label: 'New master password', type: 'password', autocomplete: 'new-password', required: true },
+      { name: 'b', label: 'Confirm', type: 'password', autocomplete: 'new-password', required: true }], { ok: 'Continue' });
+    if (!r) return null;
+    if (r.a !== r.b) { toast('Passwords do not match'); continue; }
+    if (r.a.length < 10) { toast('Use at least 10 characters'); continue; }
+    if (strength(r.a) < 45 && !(await confirmBox('Weak password', 'This password is easy to guess. Use it anyway?', 'Use anyway'))) continue;
+    return r.a;
+  }
+}
+/** Returns the current master password after proving it is correct (or sets one if none exists). */
+async function verifiedPassword(reason) {
+  const pws = wr('pw'), pks = wr('pwkey');
+  if (!pws.length && !pks.length) {
+    const p = await newPassword();
+    if (p) S.vault.kdf = newKdf(); // no wrapper depends on the old salt
+    return p;
+  }
+  const r = await ask('Confirm master password', [{ name: 'pw', label: 'Master password', type: 'password', autocomplete: 'current-password', required: true }], { text: reason, ok: 'Confirm' });
+  if (!r) return null;
+  busy(true, 'Checking…');
+  try {
+    const ikm = await pwIkm(r.pw);
+    if (pws.length) { for (const w of pws) if (await tryWrapper(w, ikm)) return r.pw; }
+    else {
+      busy(false); toast('Tap one of your registered keys to confirm', 4000);
+      const { cred, prf } = await keyPRF(pks);
+      const w = pks.find(x => x.cred === cred);
+      if (w && await tryWrapper(w, concat(ikm, prf))) return r.pw;
+    }
+  } finally { busy(false); }
+  throw new Error('Wrong password.');
+}
+
+$('#st-addkey').addEventListener('click', async () => {
+  const r = await ask('Add security key', [
+    { name: 'label', label: 'Name', value: `Security key ${wr('key', 'pwkey').length + 1}`, required: true },
+    { name: 'mode', label: 'Unlock with', type: 'select', options: [
+      { value: 'key', label: 'Key + its PIN or fingerprint' },
+      { value: 'pwkey', label: 'Key + PIN + master password (strongest)' }] }],
+    { ok: 'Continue', text: 'You will be asked to set or enter the key’s PIN, then to tap the key twice.' });
+  if (!r) return;
+  try {
+    const pw = r.mode === 'pwkey' ? await verifiedPassword('This key will require your master password as well.') : '';
+    if (r.mode === 'pwkey' && !pw) return;
+    toast('Insert your security key and touch it…', 5000);
+    const cred = await registerKey(r.label);
+    const tmp = { cred, prfSalt: b64(rnd(32)) };
+    toast('Touch your key once more to finish…', 5000);
+    const { prf } = await keyPRF([tmp]);
+    busy(true, 'Saving…');
+    const ikm = r.mode === 'key' ? prf : concat(await pwIkm(pw), prf);
+    S.vault.wrappers.push(await makeWrapper(r.mode, ikm, { ...tmp, label: r.label }));
+    touchWrappers(); await persist();
+    busy(false); renderSettings();
+    toast('Security key added. Export a new backup so your other devices get it.', 5000);
+  } catch (x) { busy(false); toast(keyErr(x), 6000); }
+});
+async function removeKey(w) {
+  if (!wr('pw').length && wr('key', 'pwkey').length === 1)
+    return toast('This is your only way to unlock. Turn off “Require a security key” first.', 5000);
+  if (!(await confirmBox('Remove key?', `“${w.label}” will no longer unlock this vault on this device. Copies of older backups still contain it.`, 'Remove'))) return;
+  S.vault.wrappers = S.vault.wrappers.filter(x => x !== w);
+  touchWrappers(); await persist(); renderSettings(); toast('Key removed');
+}
+$('#st-require').addEventListener('change', async e => {
+  const on = e.target.checked;
+  try {
+    if (on) {
+      if (!wr('key', 'pwkey').length) { e.target.checked = false; return toast('Add a security key first.', 4000); }
+      if (wr('key', 'pwkey').length < 2 && !(await confirmBox('Only one key registered', 'If you lose it you will need your recovery code. Continue?', 'Continue'))) { e.target.checked = false; return; }
+      S.vault.wrappers = S.vault.wrappers.filter(w => w.type !== 'pw');
+      touchWrappers(); await persist(); toast('Password-only unlock disabled');
+    } else {
+      const pw = await verifiedPassword('Enter your master password to re-enable password unlock.');
+      if (!pw) { e.target.checked = true; return; }
+      busy(true, 'Saving…');
+      S.vault.wrappers.push(await makeWrapper('pw', await pwIkm(pw)));
+      touchWrappers(); await persist(); busy(false); toast('Password unlock enabled');
+    }
+  } catch (x) { busy(false); toast(keyErr(x), 5000); }
+  renderSettings();
+});
+async function changePassword() {
+  const p = await newPassword('New master password');
+  if (!p) return;
+  try {
+    const kdf = newKdf();
+    busy(true, 'Re-encrypting…');
+    const ikm = await pwIkm(p, kdf);
+    const next = S.vault.wrappers.filter(w => w.type !== 'pw' && w.type !== 'pwkey');
+    if (wr('pw').length || !wr('key', 'pwkey').length) next.push(await makeWrapper('pw', ikm));
+    for (const w of wr('pwkey')) { // keys that combine with the password must be re-bound
+      busy(false); toast(`Touch “${w.label}” to re-bind it to the new password`, 5000);
+      const { prf } = await keyPRF([w]);
+      busy(true, 'Re-encrypting…');
+      next.push(await makeWrapper('pwkey', concat(ikm, prf), { cred: w.cred, prfSalt: w.prfSalt, label: w.label }));
+    }
+    S.vault.kdf = kdf; S.vault.wrappers = next;
+    touchWrappers(); await persist(); busy(false);
+    toast('Master password changed. Export a fresh backup for your other devices.', 5000);
+  } catch (x) { busy(false); toast('Not changed: ' + keyErr(x), 5000); }
+  renderSettings();
+}
+$('#st-chpw').addEventListener('click', changePassword);
+$('#st-rec').addEventListener('click', async () => {
+  if (!(await confirmBox('New recovery code?', 'Your old recovery code will stop working on this device.', 'Generate', false))) return;
+  const code = newRecoveryCode();
+  S.vault.wrappers = S.vault.wrappers.filter(w => w.type !== 'rec');
+  S.vault.wrappers.push(await makeRecovery(code));
+  touchWrappers(); await persist();
+  showRecovery(code, () => { renderSettings(); show('settings'); });
+});
+$('#st-export').addEventListener('click', async () => {
+  await persist();
+  download(`keyvault-backup-${today()}.json`, JSON.stringify(S.vault), 'application/json');
+  toast('Encrypted backup downloaded');
+});
+$('#st-csv').addEventListener('click', async () => {
+  if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
+  const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const rows = [['name', 'url', 'username', 'password', 'note'], ...live().map(i => [i.title, i.url, i.user, i.pass, i.notes])];
+  download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
+});
+$('#st-erase').addEventListener('click', async () => {
+  const r = await ask('Erase vault?', [{ name: 'c', label: 'Type ERASE to confirm' }], { danger: true, ok: 'Erase', text: 'This deletes the vault from this device. Make sure you have a backup or another device.' });
+  if (r?.c !== 'ERASE') return;
+  localStorage.removeItem(STORE); S.vault = null; lock(); toast('Vault erased');
+});
+
+/* ---------------- import / restore / sync ---------------- */
+let fileMode = 'import';
+$('#st-import').addEventListener('click', () => { fileMode = 'import'; $('#file').click(); });
+$('#s-restore').addEventListener('click', () => { fileMode = 'restore'; $('#file').click(); });
+$('#l-restore').addEventListener('click', () => { fileMode = 'restore'; $('#file').click(); });
+$('#file').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const text = await f.text();
+    if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
+      if (fileMode === 'restore' || !S.key) return toast('Create or unlock a vault first, then import CSV from Settings.', 5000);
+      return importCSV(text);
+    }
+    const v = JSON.parse(text);
+    if (v.format !== 'keyvault' || !Array.isArray(v.wrappers) || !v.vid) throw new Error('Not a KeyVault backup file.');
+    if (fileMode === 'restore') {
+      if (S.vault && !(await confirmBox('Replace vault on this device?', 'The vault currently on this device will be replaced by the backup.', 'Replace'))) return;
+      writeVault(v); S.vault = v; lock(); toast('Backup restored. Unlock it with its password, key or recovery code.', 5000);
+      navigator.storage?.persist?.().catch(() => {});
+      return;
+    }
+    await importBackup(v);
+  } catch (x) { busy(false); toast('Import failed: ' + keyErr(x), 6000); }
+});
+function merge(incoming) {
+  const map = new Map(S.items.map(i => [i.id, i]));
+  let added = 0, updated = 0;
+  for (const it of incoming) {
+    const cur = map.get(it.id);
+    if (!cur) { map.set(it.id, it); if (!it.deleted) added++; }
+    else if ((it.updated || 0) > (cur.updated || 0)) { map.set(it.id, it); updated++; }
+  }
+  S.items = [...map.values()];
+  return { added, updated };
+}
+async function importBackup(v) {
+  let items, sameVault = v.vid === S.vault.vid;
+  if (sameVault) {
+    const p = JSON.parse(dec.decode(await unseal(S.key, v.data, dAad(v))));
+    items = p.items;
+    // adopt newer unlock settings (e.g. a key added on the other device) only if they match the authenticated metadata
+    const ids = v.wrappers.map(w => w.id).sort();
+    const authentic = p.meta && p.meta.wupd === v.wupd && p.meta.kdfSalt === v.kdf.salt && JSON.stringify(p.meta.wids) === JSON.stringify(ids);
+    if (authentic && (v.wupd || 0) > (S.vault.wupd || 0)) { S.vault.wrappers = v.wrappers; S.vault.kdf = v.kdf; S.vault.wupd = v.wupd; }
+  } else {
+    const r = await ask('Different vault', [{ name: 's', label: 'Its master password or recovery code', type: 'password' }], { ok: 'Unlock & merge', text: 'This backup belongs to another vault. Enter its master password or recovery code to merge its entries into this vault.' });
+    if (!r?.s) return;
+    busy(true, 'Decrypting…');
+    let dk = null;
+    const pik = await pbkdf2(r.s.normalize('NFKC'), unb64(v.kdf.salt), v.kdf.iter);
+    for (const w of v.wrappers.filter(w => w.type === 'pw')) dk ||= await tryWrapper(w, pik);
+    for (const w of v.wrappers.filter(w => w.type === 'rec')) if (!dk) dk = await tryWrapper(w, await pbkdf2(normCode(r.s), unb64(w.rsalt), w.riter));
+    if (!dk) { busy(false); return toast('Could not decrypt that backup.', 4000); }
+    const k = await crypto.subtle.importKey('raw', dk, 'AES-GCM', false, ['decrypt']);
+    items = JSON.parse(dec.decode(await unseal(k, v.data, dAad(v)))).items;
+    dk.fill(0);
+  }
+  const { added, updated } = merge(items);
+  await persist(); busy(false); renderSettings();
+  toast(`Merged: ${added} new, ${updated} updated`, 4000);
+}
+function parseCSV(t) {
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+async function importCSV(text) {
+  const rows = parseCSV(text.replace(/^﻿/, ''));
+  if (rows.length < 2) return toast('CSV has no rows');
+  const h = rows[0].map(x => x.trim().toLowerCase());
+  const col = (...names) => { for (const n of names) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
+  const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), notes: col('note', 'notes', 'extra', 'comments') };
+  if (c.pass < 0) return toast('CSV needs a “password” column', 4000);
+  const now = Date.now(), seen = new Set(live().map(i => `${i.title}|${i.user}|${i.pass}`));
+  let n = 0;
+  for (const r of rows.slice(1)) {
+    const g = k => (c[k] >= 0 ? (r[c[k]] || '').trim() : '');
+    const it = { id: b64u(rnd(12)), title: g('title') || g('url').replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), fav: false, created: now, updated: now };
+    const sig = `${it.title}|${it.user}|${it.pass}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig); S.items.push(it); n++;
+  }
+  await persist(); renderSettings();
+  toast(`Imported ${n} entries. Delete the CSV file now, because it isn't encrypted.`, 6000);
+}
+
+/* ---------------- boot ---------------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+S.vault = loadVault();
+if (S.vault) showLock(); else show('setup');

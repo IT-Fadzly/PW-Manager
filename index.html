@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KeyVault">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>KeyVault</title>
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+<section id="loading"><p class="muted center">Loading…</p></section>
+
+<!-- First run -->
+<section id="setup" hidden>
+  <div class="card narrow">
+    <div class="brand"><img src="icon.svg" alt="" width="56" height="56"><h1>KeyVault</h1></div>
+    <p class="muted">Create your vault. Everything is encrypted on this device with AES‑256‑GCM. Nothing is ever sent to a server.</p>
+    <form id="setupForm">
+      <label>Master password<input id="s-pw1" type="password" autocomplete="new-password" required minlength="10"></label>
+      <div class="meter"><i id="s-meter"></i></div>
+      <p id="s-meter-t" class="hint">Use 12+ characters, or a passphrase of 4+ random words.</p>
+      <label>Confirm master password<input id="s-pw2" type="password" autocomplete="new-password" required></label>
+      <p class="err" id="s-err"></p>
+      <button class="btn primary block" type="submit">Create vault</button>
+    </form>
+    <div class="divider"><span>or</span></div>
+    <button class="btn ghost block" id="s-restore" type="button">Restore from backup file</button>
+  </div>
+</section>
+
+<!-- Recovery code -->
+<section id="recovery" hidden>
+  <div class="card narrow">
+    <h1>Your recovery code</h1>
+    <p class="muted">If you forget your password or lose your security key, this code is the <b>only</b> way back in. Write it on paper and keep it somewhere safe, not on this device.</p>
+    <div class="code" id="r-code"></div>
+    <button class="btn ghost" id="r-copy" type="button">Copy code</button>
+    <label class="check"><input type="checkbox" id="r-ok"> I have saved my recovery code</label>
+    <button class="btn primary block" id="r-done" type="button" disabled>Continue</button>
+  </div>
+</section>
+
+<!-- Lock screen -->
+<section id="lock" hidden>
+  <div class="card narrow">
+    <div class="brand"><img src="icon.svg" alt="" width="56" height="56"><h1>KeyVault</h1></div>
+    <p class="muted" id="l-sub">Vault locked</p>
+    <form id="lockForm">
+      <label id="l-pw-wrap">Master password<input id="l-pw" type="password" autocomplete="current-password"></label>
+      <p class="err" id="l-err"></p>
+      <button class="btn primary block" id="l-unlock" type="submit">Unlock</button>
+    </form>
+    <button class="btn key block" id="l-key" type="button" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm5.65-4A6 6 0 1 0 12.65 14H17v4h4v-4h2v-4H12.65Z"/></svg>
+      Unlock with security key
+    </button>
+    <div class="links"><button class="link" type="button" id="l-rec">Use recovery code</button><span>·</span><button class="link" type="button" id="l-restore">Restore backup</button></div>
+  </div>
+</section>
+
+<!-- Vault -->
+<section id="app" hidden>
+  <header class="bar">
+    <input id="q" type="search" placeholder="Search vault" autocomplete="off" aria-label="Search">
+    <button class="icon" id="b-add" title="Add entry" aria-label="Add entry"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon" id="b-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
+    <button class="icon" id="b-lock" title="Lock" aria-label="Lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
+  </header>
+  <ul id="list" class="list"></ul>
+  <p id="empty" class="muted center" hidden>No entries yet. Tap <b>+</b> to add one.</p>
+</section>
+
+<!-- Settings -->
+<section id="settings" hidden>
+  <header class="bar">
+    <button class="icon" id="st-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h2>Settings</h2>
+  </header>
+  <div class="stack">
+    <div class="card">
+      <h3>Security keys</h3>
+      <p class="muted">FIDO2 keys such as YubiKey 5, Google Titan, SoloKey or Nitrokey 3, connected by USB or NFC. Passkeys that support the PRF extension also work.</p>
+      <ul id="keys" class="keys"></ul>
+      <button class="btn primary" id="st-addkey" type="button">Add security key</button>
+    </div>
+    <div class="card">
+      <h3>Unlock policy</h3>
+      <label class="check"><input type="checkbox" id="st-require"> Require a security key (turn off password‑only unlock)</label>
+      <p class="hint">When this is on, a stolen vault file and a leaked password aren't enough to open the vault. Register at least <b>two</b> keys first, and keep your recovery code safe.</p>
+    </div>
+    <div class="card">
+      <h3>Master password &amp; recovery</h3>
+      <div class="row wrap">
+        <button class="btn" id="st-chpw" type="button">Change master password</button>
+        <button class="btn" id="st-rec" type="button">New recovery code</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Auto‑lock</h3>
+      <label>Lock after inactivity
+        <select id="st-autolock">
+          <option value="1">1 minute</option>
+          <option value="5">5 minutes</option>
+          <option value="15">15 minutes</option>
+          <option value="60">1 hour</option>
+        </select>
+      </label>
+    </div>
+    <div class="card">
+      <h3>Sync &amp; backup</h3>
+      <p class="muted">To sync between phone and laptop, export an encrypted backup, move it with Google Drive, iCloud, OneDrive, AirDrop or USB, then import it on the other device. Imports merge, with the newest edit of each entry winning. You can also import CSV exports from Chrome, Bitwarden, 1Password or LastPass.</p>
+      <div class="row wrap">
+        <button class="btn primary" id="st-export" type="button">Export encrypted backup</button>
+        <button class="btn" id="st-import" type="button">Import / merge file</button>
+        <button class="btn ghost" id="st-csv" type="button">Export CSV (unencrypted)</button>
+      </div>
+    </div>
+    <div class="card dz">
+      <h3>Danger zone</h3>
+      <button class="btn danger" id="st-erase" type="button">Erase vault from this device</button>
+    </div>
+    <p class="hint center" id="st-info"></p>
+  </div>
+</section>
+</main>
+
+<!-- Entry editor -->
+<dialog id="edit">
+  <form id="editForm" class="card">
+    <h2 id="e-h">New entry</h2>
+    <label>Name<input id="e-title" required autocomplete="off" placeholder="e.g. Gmail"></label>
+    <label>Username / email
+      <span class="field"><input id="e-user" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" data-copy="e-user" title="Copy" aria-label="Copy username"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
+    </label>
+    <label>Password
+      <span class="field"><input id="e-pass" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" id="e-eye" title="Show / hide" aria-label="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="icon sm" data-copy="e-pass" title="Copy" aria-label="Copy password"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
+    </label>
+    <div class="meter"><i id="e-meter"></i></div>
+    <details id="gen">
+      <summary>Password generator</summary>
+      <div class="gen">
+        <output id="g-out" class="code sm"></output>
+        <label>Length: <b id="g-len-v">20</b><input type="range" id="g-len" min="8" max="64" value="20"></label>
+        <div class="row wrap">
+          <label class="check"><input type="checkbox" id="g-lower" checked> a‑z</label>
+          <label class="check"><input type="checkbox" id="g-upper" checked> A‑Z</label>
+          <label class="check"><input type="checkbox" id="g-digits" checked> 0‑9</label>
+          <label class="check"><input type="checkbox" id="g-symbols" checked> !@#</label>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" id="g-new">Regenerate</button><button type="button" class="btn" id="g-use">Use this password</button></div>
+      </div>
+    </details>
+    <label>Website<input id="e-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://"></label>
+    <label>Notes<textarea id="e-notes" rows="3"></textarea></label>
+    <label class="check"><input type="checkbox" id="e-fav"> Favorite</label>
+    <p class="hint" id="e-meta"></p>
+    <div class="row">
+      <button type="button" class="btn danger ghost" id="e-del">Delete</button>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost" id="e-cancel">Cancel</button>
+      <button class="btn primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg"></dialog>
+<div id="busy" hidden><div class="spinner"></div><p id="busy-t">Working…</p></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="file" accept=".json,.csv,application/json,text/csv" hidden>
+</body>
+</html>
