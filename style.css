@@ -73,3 +73,6 @@ dialog .card{max-height:calc(100dvh - 32px);overflow:auto}
 .banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:color-mix(in srgb,var(--warn) 14%,var(--card));border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:14px;padding:10px 12px;margin-bottom:10px;font-size:.92rem}
 .banner span{flex:1;min-width:180px}.banner .btn{min-height:38px;padding:6px 14px}
 .mt{margin-top:16px}
+.icon.sync{position:relative}.icon.sync::after{content:"";position:absolute;right:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.icon.sync[data-state=ok]::after{background:var(--ok)}.icon.sync[data-state=err]::after{background:var(--danger)}
+.icon.sync.spin svg{animation:pulse 1s ease-in-out infinite}@keyframes pulse{50%{opacity:.35}}

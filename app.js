@@ -79,7 +79,7 @@ async function useDek(bytes) {
   S.dek = bytes;
   S.key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
-async function persist() {
+async function persist(opts = {}) {
   const v = S.vault;
   // wrapper metadata is bound inside the authenticated payload so a tampered backup can't swap unlock methods
   const meta = { wupd: v.wupd || 0, wids: v.wrappers.map(w => w.id).sort(), kdfSalt: v.kdf.salt };
@@ -87,6 +87,7 @@ async function persist() {
   v.updated = Date.now();
   writeVault(v);
   scheduleAuto(JSON.stringify(v), v.updated);
+  if (!opts.noSync) scheduleGSync();
 }
 const touchWrappers = () => { S.vault.wupd = Date.now(); };
 const wr = (...types) => S.vault.wrappers.filter(w => types.includes(w.type));
@@ -332,6 +333,7 @@ $('#l-rec').addEventListener('click', async () => {
 });
 
 function lock() {
+  clearTimeout(G.timer);
   if (S.dek) S.dek.fill(0);
   S.dek = S.key = null; S.items = []; S.editing = null;
   clearTimeout(S.idle);
@@ -351,7 +353,7 @@ function bumpIdle() {
 }
 ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev => addEventListener(ev, bumpIdle, { passive: true }));
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) S.hiddenAt = Date.now();
+  if (document.hidden) { S.hiddenAt = Date.now(); if (G.timer) { clearTimeout(G.timer); G.timer = null; gSync(true); } }
   else if (S.key && S.hiddenAt && Date.now() - S.hiddenAt > prefs.autolock * 60000) lock();
 });
 
@@ -359,6 +361,7 @@ document.addEventListener('visibilitychange', () => {
 const live = () => S.items.filter(i => !i.deleted);
 function enterVault() {
   renderList(); show('app'); bumpIdle(); updateBackupUI();
+  if (prefs.gdrive && GCID) gValid() ? gSync(true) : (!iosStandalone && gConnect().then(() => gSync(true), () => updateBackupUI()));
   // after unlocking, try to resume auto-backup (browser may ask for permission again after a restart)
   if (autoHandle) autoPerm(false).then(ok => { if (ok) { autoState = autoState || 'ok'; if ((S.vault.updated || 0) > (prefs.backedUpVer || 0)) scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); } else autoState = 'needs-permission'; updateBackupUI(); });
 }
@@ -612,8 +615,11 @@ function downloadBackup() {
 }
 $('#st-share').addEventListener('click', shareBackup);
 $('#st-export').addEventListener('click', downloadBackup);
+let bannerMode = '';
 $('#banner-go').addEventListener('click', async () => {
-  if (autoHandle && autoState === 'needs-permission') { if (await autoPerm(true)) { scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); } return; }
+  if (bannerMode === 'gconnect') return gConnectAndSync();
+  if (bannerMode === 'gconflict') { renderSettings(); return show('settings'); }
+  if (bannerMode === 'auto') { if (await autoPerm(true)) scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); return; }
   shareBackup();
 });
 
@@ -655,8 +661,14 @@ $('#st-auto-off').addEventListener('click', async () => {
 });
 function updateBackupUI() {
   const b = $('#banner');
-  if (S.key && autoHandle && autoState === 'needs-permission') {
-    b.hidden = false; $('#banner-t').textContent = `Auto-backup to “${autoHandle.name}” needs your permission again.`; $('#banner-go').textContent = 'Allow';
+  updateSyncUI();
+  bannerMode = '';
+  if (S.key && prefs.gdrive && GCID && G.err === 'conflict') {
+    bannerMode = 'gconflict'; b.hidden = false; $('#banner-t').textContent = 'Google Drive holds a different vault, so sync is stopped.'; $('#banner-go').textContent = 'Resolve';
+  } else if (S.key && prefs.gdrive && GCID && !gValid()) {
+    bannerMode = 'gconnect'; b.hidden = false; $('#banner-t').textContent = 'Google Drive sync is paused. Tap to reconnect.'; $('#banner-go').textContent = 'Sync';
+  } else if (S.key && autoHandle && autoState === 'needs-permission') {
+    bannerMode = 'auto'; b.hidden = false; $('#banner-t').textContent = `Auto-backup to “${autoHandle.name}” needs your permission again.`; $('#banner-go').textContent = 'Allow';
   } else if (needsBackup()) {
     b.hidden = false; $('#banner-t').textContent = `You have changes that aren't backed up yet (last backup on this device: ${ago(prefs.lastBackup)}).`; $('#banner-go').textContent = 'Back up now';
   } else b.hidden = true;
@@ -716,15 +728,19 @@ function merge(incoming) {
   S.items = [...map.values()];
   return { added, updated };
 }
-async function importBackup(v) {
+/** Decrypt a copy of this same vault (from a backup or Google Drive) and adopt its unlock settings if they are newer and authentic. */
+async function openSameVault(v) {
+  const p = JSON.parse(dec.decode(await unseal(S.key, v.data, dAad(v))));
+  const ids = v.wrappers.map(w => w.id).sort();
+  const authentic = p.meta && p.meta.wupd === v.wupd && p.meta.kdfSalt === v.kdf.salt && JSON.stringify(p.meta.wids) === JSON.stringify(ids);
+  let wrappersChanged = false;
+  if (authentic && (v.wupd || 0) > (S.vault.wupd || 0)) { S.vault.wrappers = v.wrappers; S.vault.kdf = v.kdf; S.vault.wupd = v.wupd; wrappersChanged = true; }
+  return { items: p.items, wrappersChanged };
+}
+async function importBackup(v, opts = {}) {
   let items, sameVault = v.vid === S.vault.vid;
   if (sameVault) {
-    const p = JSON.parse(dec.decode(await unseal(S.key, v.data, dAad(v))));
-    items = p.items;
-    // adopt newer unlock settings (e.g. a key added on the other device) only if they match the authenticated metadata
-    const ids = v.wrappers.map(w => w.id).sort();
-    const authentic = p.meta && p.meta.wupd === v.wupd && p.meta.kdfSalt === v.kdf.salt && JSON.stringify(p.meta.wids) === JSON.stringify(ids);
-    if (authentic && (v.wupd || 0) > (S.vault.wupd || 0)) { S.vault.wrappers = v.wrappers; S.vault.kdf = v.kdf; S.vault.wupd = v.wupd; }
+    items = (await openSameVault(v)).items;
   } else {
     const r = await ask('Different vault', [{ name: 's', label: 'Its master password or recovery code', type: 'password' }], { ok: 'Unlock & merge', text: 'This backup belongs to another vault. Enter its master password or recovery code to merge its entries into this vault.' });
     if (!r?.s) return;
@@ -739,7 +755,7 @@ async function importBackup(v) {
     dk.fill(0);
   }
   const { added, updated } = merge(items);
-  await persist(); busy(false); renderSettings();
+  await persist(opts); busy(false); renderSettings();
   toast(`Merged: ${added} new, ${updated} updated`, 4000);
 }
 function parseCSV(t) {
@@ -775,8 +791,185 @@ async function importCSV(text) {
   toast(`Imported ${n} entries. Delete the CSV file now, because it isn't encrypted.`, 6000);
 }
 
+
+/* ---------------- Google Drive sync ----------------
+ * Uses OAuth 2.0 (token flow) with the narrow `drive.appdata` scope: the app can only see its own hidden
+ * folder in your Drive, never your other files. Only the encrypted vault is uploaded. No tokens are stored on disk.
+ */
+const GCID = (window.KV_CONFIG && window.KV_CONFIG.googleClientId) || '';
+const GAPI = 'https://www.googleapis.com';
+const G = { token: null, exp: 0, fileId: null, busy: false, again: false, timer: null, last: 0, err: '' };
+const iosStandalone = navigator.standalone === true;
+const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
+const gValid = () => !!G.token && Date.now() < G.exp;
+let oauthPopupReturn = false;
+(function oauthReturn() {
+  if (!/[#&]state=/.test(location.hash)) return;
+  const h = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search);
+  const msg = { state: h.get('state') || '', token: h.get('access_token'), exp: Date.now() + ((+h.get('expires_in') || 3600) - 60) * 1000, error: h.get('error') };
+  if (msg.state.startsWith('p.')) { // we are the sign-in popup: hand the token to the app window and close
+    oauthPopupReturn = true;
+    try { const bc = new BroadcastChannel('kv-oauth'); bc.postMessage(msg); bc.close(); } catch {}
+    setTimeout(() => window.close(), 400);
+    return;
+  }
+  let st = null; try { st = sessionStorage.getItem('kv-oauth-state'); sessionStorage.removeItem('kv-oauth-state'); } catch {}
+  if (st && st === msg.state && msg.token) { G.token = msg.token; G.exp = msg.exp; }
+})();
+function gAuthUrl(state) {
+  return 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: GCID, redirect_uri: REDIRECT, response_type: 'token', state,
+    scope: 'https://www.googleapis.com/auth/drive.appdata', include_granted_scopes: 'true' });
+}
+/** Must be called from a tap/click. Resolves once a token is available. */
+function gConnect() {
+  if (!GCID) return Promise.reject(new Error('Google Drive sync is not configured.'));
+  if (iosStandalone) { // iOS home-screen apps can't use pop-ups: do a full-page round trip (you'll unlock again after)
+    const st = 'r.' + b64u(rnd(16));
+    try { sessionStorage.setItem('kv-oauth-state', st); } catch {}
+    location.href = gAuthUrl(st);
+    return new Promise(() => {});
+  }
+  const st = 'p.' + b64u(rnd(16));
+  const w = window.open(gAuthUrl(st), 'kv-oauth', 'popup,width=480,height=640');
+  if (!w) return Promise.reject(new Error('popup-blocked'));
+  return new Promise((res, rej) => {
+    const bc = new BroadcastChannel('kv-oauth');
+    const done = (f, v) => { clearTimeout(t); clearInterval(poll); bc.close(); f(v); };
+    const t = setTimeout(() => done(rej, new Error('Sign-in timed out.')), 300000);
+    const poll = setInterval(() => { try { if (w.closed && !gValid()) setTimeout(() => !gValid() && done(rej, new Error('Sign-in window closed.')), 1500); } catch {} }, 1000);
+    bc.onmessage = e => {
+      const m = e.data || {};
+      if (m.state !== st) return;
+      if (m.error || !m.token) return done(rej, new Error(m.error === 'access_denied' ? 'Access was not granted.' : 'Sign-in failed: ' + (m.error || 'no token')));
+      G.token = m.token; G.exp = m.exp; done(res);
+    };
+  });
+}
+function gErr(e) {
+  if (e?.message === 'popup-blocked') return 'Pop-up blocked. Allow pop-ups for this site, or tap Sync again.';
+  return e?.message || String(e);
+}
+async function gFetch(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + G.token } });
+  if (r.status === 401) { G.token = null; throw new Error('auth'); }
+  if (!r.ok) throw new Error(`Google Drive error ${r.status}`);
+  return r;
+}
+async function gFind() {
+  if (G.fileId) return G.fileId;
+  const q = encodeURIComponent("name='keyvault.json' and trashed=false");
+  const j = await (await gFetch(`${GAPI}/drive/v3/files?spaces=appDataFolder&q=${q}&orderBy=modifiedTime%20desc&fields=files(id)`)).json();
+  return (G.fileId = j.files?.[0]?.id || null);
+}
+const gDownload = async id => (await gFetch(`${GAPI}/drive/v3/files/${id}?alt=media`)).json();
+async function gUpload(json, id) {
+  if (id) { await gFetch(`${GAPI}/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: json }); return id; }
+  const fd = new FormData();
+  fd.append('metadata', new Blob([JSON.stringify({ name: 'keyvault.json', parents: ['appDataFolder'] })], { type: 'application/json' }));
+  fd.append('file', new Blob([json], { type: 'application/json' }));
+  return (G.fileId = (await (await gFetch(`${GAPI}/upload/drive/v3/files?uploadType=multipart&fields=id`, { method: 'POST', body: fd })).json()).id);
+}
+function scheduleGSync() {
+  if (!prefs.gdrive || !gValid()) return updateBackupUI();
+  clearTimeout(G.timer);
+  G.timer = setTimeout(() => { G.timer = null; gSync(true); }, 1500);
+}
+/** Pull from Drive, merge (newest edit wins), push the result. */
+async function gSync(quiet) {
+  if (!S.key || !prefs.gdrive) return;
+  if (!gValid()) return updateBackupUI();
+  if (G.busy) { G.again = true; return; }
+  G.busy = true; if (G.err !== 'conflict') G.err = ''; updateSyncUI();
+  try {
+    const id = await gFind();
+    let note = '';
+    if (id) {
+      const remote = await gDownload(id);
+      if (remote.format !== 'keyvault' || remote.vid !== S.vault.vid) { G.remote = remote; throw new Error('conflict'); }
+      if (remote.updated !== S.vault.updated) {
+        const { items, wrappersChanged } = await openSameVault(remote);
+        const { added, updated } = merge(items);
+        if (added || updated || wrappersChanged) { await persist({ noSync: true }); renderList(); note = `Synced: ${added} new, ${updated} updated`; }
+      }
+      if (remote.updated !== S.vault.updated) await gUpload(JSON.stringify(S.vault), id);
+    } else await gUpload(JSON.stringify(S.vault), null);
+    G.err = ''; G.remote = null; G.last = Date.now(); markBackedUp(S.vault.updated);
+    if (note || !quiet) toast(note || 'Synced with Google Drive');
+  } catch (e) {
+    G.err = e.message === 'auth' ? '' : e.message;
+    if (!quiet && G.err && G.err !== 'conflict') toast(gErr(e), 5000);
+  }
+  G.busy = false;
+  updateBackupUI(); if ($('#settings').hidden === false) renderSettings();
+  if (G.again) { G.again = false; gSync(true); }
+}
+async function gConnectAndSync() {
+  try { if (!gValid()) await gConnect(); await gSync(false); } catch (e) { toast(gErr(e), 5000); updateBackupUI(); }
+}
+function updateSyncUI() {
+  const b = $('#b-sync');
+  b.hidden = !(prefs.gdrive && GCID);
+  b.classList.toggle('spin', G.busy);
+  b.dataset.state = G.err ? 'err' : gValid() ? 'ok' : 'off';
+  b.title = G.busy ? 'Syncing…' : G.err ? 'Sync problem' : gValid() ? `Synced${G.last ? ' at ' + new Date(G.last).toLocaleTimeString() : ''}. Tap to sync now.` : 'Tap to sync with Google Drive';
+  if (!S.vault) return;
+  $('#gd-card').hidden = false;
+  const conf = !!GCID;
+  $('#gd-on').hidden = !!prefs.gdrive; $('#gd-on').disabled = !conf;
+  $('#gd-now').hidden = $('#gd-off').hidden = !prefs.gdrive;
+  $('#gd-conflict').hidden = G.err !== 'conflict';
+  $('#gd-status').textContent = !conf ? 'Not set up yet: a Google Client ID needs to be added to config.js (see the README).'
+    : !prefs.gdrive ? 'Off.'
+    : G.busy ? 'Syncing…'
+    : G.err === 'conflict' ? 'Google Drive contains a DIFFERENT vault (for example, one created separately on another device). Choose how to resolve this below.'
+    : G.err ? 'Problem: ' + G.err
+    : gValid() ? `On. Last synced ${G.last ? new Date(G.last).toLocaleTimeString() : 'not yet this session'}.`
+    : 'On, but paused until you reconnect (Google sign-in lasts about 1 hour per session).';
+}
+$('#b-sync').addEventListener('click', gConnectAndSync);
+$('#gd-on').addEventListener('click', async () => {
+  prefs.gdrive = true; savePrefs();
+  try { if (!gValid()) await gConnect(); await gSync(false); }
+  catch (e) { toast(gErr(e), 5000); }
+  renderSettings();
+});
+$('#gd-now').addEventListener('click', gConnectAndSync);
+$('#gd-off').addEventListener('click', async () => {
+  if (!(await confirmBox('Turn off Google Drive sync?', 'This device will stop syncing. The encrypted copy already in Google Drive is kept.', 'Turn off', false))) return;
+  prefs.gdrive = false; savePrefs(); G.token = null; G.err = ''; G.fileId = null; renderSettings(); updateBackupUI();
+});
+$('#gd-merge').addEventListener('click', async () => {
+  if (!G.remote) return;
+  try { await importBackup(G.remote, { noSync: true }); await gUpload(JSON.stringify(S.vault), await gFind()); G.err = ''; G.remote = null; G.last = Date.now(); markBackedUp(S.vault.updated); toast('Merged. Google Drive now holds this vault.', 4000); }
+  catch (e) { toast(gErr(e), 5000); }
+  updateBackupUI(); renderSettings();
+});
+$('#gd-overwrite').addEventListener('click', async () => {
+  if (!(await confirmBox('Replace the Google Drive copy?', 'The vault currently in Google Drive will be overwritten by the one on this device. Entries that only exist in the Drive vault will be lost.', 'Replace'))) return;
+  try { if (!gValid()) await gConnect(); await gUpload(JSON.stringify(S.vault), await gFind()); G.err = ''; G.remote = null; G.last = Date.now(); markBackedUp(S.vault.updated); toast('Google Drive now holds this vault'); }
+  catch (e) { toast(gErr(e), 5000); }
+  updateBackupUI(); renderSettings();
+});
+$('#s-gdrive').addEventListener('click', async () => {
+  try {
+    if (!gValid()) await gConnect();
+    busy(true, 'Downloading from Google Drive…');
+    const id = await gFind();
+    if (!id) { busy(false); return toast('No KeyVault found in this Google account.', 5000); }
+    const v = await gDownload(id);
+    if (v.format !== 'keyvault' || !v.vid) throw new Error('The file in Google Drive is not a KeyVault vault.');
+    writeVault(v); S.vault = v; prefs.gdrive = true; savePrefs(); busy(false);
+    navigator.storage?.persist?.().catch(() => {});
+    lock(); toast('Vault restored from Google Drive. Unlock it to continue.', 5000);
+  } catch (e) { busy(false); toast(gErr(e), 5000); }
+});
+
 /* ---------------- boot ---------------- */
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 S.vault = loadVault();
 autoInit().catch(() => {});
-if (S.vault) showLock(); else show('setup');
+$('#s-gdrive').hidden = !GCID;
+if (oauthPopupReturn) { $('#loading p').textContent = 'Connected to Google Drive. You can close this window.'; show('loading'); }
+else if (S.vault) showLock(); else show('setup');

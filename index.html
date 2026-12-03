@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://www.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0f172a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,6 +13,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 <title>KeyVault</title>
+<script src="config.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -23,7 +24,7 @@
 <section id="setup" hidden>
   <div class="card narrow">
     <div class="brand"><img src="icon.svg" alt="" width="56" height="56"><h1>KeyVault</h1></div>
-    <p class="muted">Create your vault. Everything is encrypted on this device with AES‑256‑GCM. Nothing is ever sent to a server.</p>
+    <p class="muted">Create your vault. Everything is encrypted on this device with AES‑256‑GCM. If you turn on Google Drive sync, only the encrypted vault is uploaded.</p>
     <form id="setupForm">
       <label>Master password<input id="s-pw1" type="password" autocomplete="new-password" required minlength="10"></label>
       <div class="meter"><i id="s-meter"></i></div>
@@ -33,6 +34,7 @@
       <button class="btn primary block" type="submit">Create vault</button>
     </form>
     <div class="divider"><span>or</span></div>
+    <button class="btn ghost block" id="s-gdrive" type="button" hidden>Restore from Google Drive</button>
     <button class="btn ghost block" id="s-restore" type="button">Restore from backup file</button>
   </div>
 </section>
@@ -72,6 +74,7 @@
   <header class="bar">
     <input id="q" type="search" placeholder="Search vault" autocomplete="off" aria-label="Search">
     <button class="icon" id="b-add" title="Add entry" aria-label="Add entry"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon sync" id="b-sync" title="Sync with Google Drive" aria-label="Sync with Google Drive" hidden><svg viewBox="0 0 24 24"><path d="M17.5 19H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.6 11 4 4 0 0 1 17.5 19Z"/></svg></button>
     <button class="icon" id="b-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
     <button class="icon" id="b-lock" title="Lock" aria-label="Lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
   </header>
@@ -119,8 +122,22 @@
         </select>
       </label>
     </div>
+    <div class="card" id="gd-card" hidden>
+      <h3>Google Drive sync</h3>
+      <p class="muted">Keeps your phone and laptop in sync automatically through a private, hidden app folder in your Google Drive. Only the <b>encrypted</b> vault is uploaded, so Google can't read your passwords. The app can't see any of your other Drive files.</p>
+      <p class="hint" id="gd-status"></p>
+      <div class="row wrap">
+        <button class="btn primary" id="gd-on" type="button">Turn on Google Drive sync</button>
+        <button class="btn" id="gd-now" type="button" hidden>Sync now</button>
+        <button class="btn ghost" id="gd-off" type="button" hidden>Turn off</button>
+      </div>
+      <div class="row wrap" id="gd-conflict" hidden>
+        <button class="btn" id="gd-merge" type="button">Merge Drive vault into this one</button>
+        <button class="btn danger ghost" id="gd-overwrite" type="button">Replace Drive copy with this device</button>
+      </div>
+    </div>
     <div class="card">
-      <h3>Sync &amp; backup</h3>
+      <h3>Manual backup</h3>
       <p class="hint" id="st-last"></p>
       <div class="row wrap">
         <button class="btn primary" id="st-share" type="button">Share backup</button>

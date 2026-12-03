@@ -28,13 +28,33 @@ Use the **same URL on every device**. Security key registrations are tied to the
 - Android: Chrome with USB-C or NFC keys.
 - iPhone/iPad: iOS 18+ supports PRF. Support for external keys over NFC or USB-C depends on the iOS version, so test it first. If it doesn't work, keep a password unlock on that device.
 
-## Backups & syncing phone ↔ laptop
-- **Share backup** (Settings): opens your phone's or computer's share menu, so you can save the encrypted backup to Google Drive, email it to yourself, and so on.
-- **Auto-backup to a folder** (Chrome/Edge on a computer): pick a file inside your Google Drive, OneDrive or Dropbox folder once, and every change is saved there automatically.
-- **Reminder**: a banner appears when changes haven't been backed up for 3 days.
-- On another device, open the backup and choose **Restore** (first time) or **Import / merge** (later). The newest edit of each entry wins, and deletions sync too.
+## Google Drive sync (recommended)
+Settings → **Turn on Google Drive sync**. The vault syncs automatically between your devices: on unlock, after every change, and when you tap the cloud button. The newest edit of each entry wins, and deletions sync too.
+- The app uses the `drive.appdata` permission: a **hidden, private app folder**. It can't see any of your other Drive files.
+- Only the **encrypted** vault is uploaded. Google can't read your passwords.
+- Google sign-in lasts about 1 hour per session. After that, tap **Sync** in the banner to reconnect.
+- On a new device, choose **Restore from Google Drive** on the first screen.
 
-**Lost every device?** On any browser, open the app, restore the backup from Drive or email, and unlock with your password, security key or recovery code.
+### One-time setup: Google Client ID
+1. Go to https://console.cloud.google.com/ and create a project (e.g. "KeyVault").
+2. **APIs & Services → Library**: enable **Google Drive API**.
+3. **Google Auth Platform** (OAuth consent screen):
+   - Branding: app name "KeyVault" plus your email.
+   - Audience: **External**, then add your Gmail address under **Test users**.
+   - Data access: add the scope `https://www.googleapis.com/auth/drive.appdata`.
+4. **Clients → Create client → Web application**:
+   - Authorized JavaScript origins: `https://it-fadzly.github.io`
+   - Authorized redirect URIs: `https://it-fadzly.github.io/PW-Manager/`
+5. Copy the **Client ID** into `config.js` (`googleClientId: '....apps.googleusercontent.com'`). It's public, not a secret.
+
+Because the app stays in "Testing" mode, Google shows a "Google hasn't verified this app" screen. That's expected for a personal app: click **Continue**.
+
+## Other backup options
+- **Share backup**: send the encrypted file to Drive, email and so on, through the share menu.
+- **Auto-backup to a folder** (Chrome/Edge on a computer): save every change to a file in a synced folder.
+- **Reminder**: a banner appears when changes haven't been backed up for 3 days.
+
+**Lost every device?** On any browser, open the app, choose **Restore from Google Drive** (or restore a backup file), and unlock with your password, security key or recovery code.
 
 ## Recommendations
 - Register **two** security keys, and keep one somewhere safe.
