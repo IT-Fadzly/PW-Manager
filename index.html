@@ -75,6 +75,10 @@
     <button class="icon" id="b-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
     <button class="icon" id="b-lock" title="Lock" aria-label="Lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
   </header>
+  <div id="banner" class="banner" hidden>
+    <span id="banner-t"></span>
+    <button class="btn primary" id="banner-go" type="button">Back up now</button>
+  </div>
   <ul id="list" class="list"></ul>
   <p id="empty" class="muted center" hidden>No entries yet. Tap <b>+</b> to add one.</p>
 </section>
@@ -117,9 +121,22 @@
     </div>
     <div class="card">
       <h3>Sync &amp; backup</h3>
-      <p class="muted">To sync between phone and laptop, export an encrypted backup, move it with Google Drive, iCloud, OneDrive, AirDrop or USB, then import it on the other device. Imports merge, with the newest edit of each entry winning. You can also import CSV exports from Chrome, Bitwarden, 1Password or LastPass.</p>
+      <p class="hint" id="st-last"></p>
       <div class="row wrap">
-        <button class="btn primary" id="st-export" type="button">Export encrypted backup</button>
+        <button class="btn primary" id="st-share" type="button">Share backup</button>
+        <button class="btn" id="st-export" type="button">Download backup</button>
+      </div>
+      <div id="st-auto-box">
+        <h3 class="mt">Auto‑backup to a folder</h3>
+        <p class="muted">Pick a file inside your <b>Google Drive</b>, <b>OneDrive</b> or <b>Dropbox</b> folder once. Every change is then saved there automatically, and the Drive app uploads it to the cloud. Works in Chrome and Edge on a computer.</p>
+        <p class="hint" id="st-auto-t"></p>
+        <div class="row wrap">
+          <button class="btn" id="st-auto" type="button">Choose backup file</button>
+          <button class="btn ghost" id="st-auto-off" type="button" hidden>Turn off</button>
+        </div>
+      </div>
+      <p class="muted mt">To move your vault to another device, open the backup there and choose <b>Restore</b> (first time) or <b>Import / merge</b>. The newest edit of each entry wins. You can also import CSV exports from Chrome, Bitwarden, 1Password or LastPass.</p>
+      <div class="row wrap">
         <button class="btn" id="st-import" type="button">Import / merge file</button>
         <button class="btn ghost" id="st-csv" type="button">Export CSV (unencrypted)</button>
       </div>
@@ -175,6 +192,6 @@
 <dialog id="dlg"></dialog>
 <div id="busy" hidden><div class="spinner"></div><p id="busy-t">Working…</p></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<input type="file" id="file" accept=".json,.csv,application/json,text/csv" hidden>
+<input type="file" id="file" accept=".json,.txt,.csv,application/json,text/plain,text/csv" hidden>
 </body>
 </html>

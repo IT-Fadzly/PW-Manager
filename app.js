@@ -86,6 +86,7 @@ async function persist() {
   v.data = await seal(S.key, enc.encode(JSON.stringify({ items: S.items, meta })), dAad(v));
   v.updated = Date.now();
   writeVault(v);
+  scheduleAuto(JSON.stringify(v), v.updated);
 }
 const touchWrappers = () => { S.vault.wupd = Date.now(); };
 const wr = (...types) => S.vault.wrappers.filter(w => types.includes(w.type));
@@ -356,7 +357,11 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------------- vault list ---------------- */
 const live = () => S.items.filter(i => !i.deleted);
-function enterVault() { renderList(); show('app'); bumpIdle(); }
+function enterVault() {
+  renderList(); show('app'); bumpIdle(); updateBackupUI();
+  // after unlocking, try to resume auto-backup (browser may ask for permission again after a restart)
+  if (autoHandle) autoPerm(false).then(ok => { if (ok) { autoState = autoState || 'ok'; if ((S.vault.updated || 0) > (prefs.backedUpVer || 0)) scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); } else autoState = 'needs-permission'; updateBackupUI(); });
+}
 function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
 function renderList() {
   const q = $('#q').value.trim().toLowerCase();
@@ -432,7 +437,7 @@ $('#editForm').addEventListener('submit', async e => {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
     Object.assign(it, data, { updated: now });
   } else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
-  try { await persist(); $('#edit').close(); renderList(); toast('Saved'); }
+  try { await persist(); $('#edit').close(); renderList(); updateBackupUI(); toast('Saved'); }
   catch (x) { toast('Save failed: ' + x.message, 5000); }
 });
 $('#e-del').addEventListener('click', async () => {
@@ -457,6 +462,7 @@ function renderSettings() {
   $('#st-addkey').disabled = !webauthnOK();
   $('#st-require').checked = !wr('pw').length;
   $('#st-autolock').value = String(prefs.autolock);
+  updateBackupUI();
   $('#st-info').textContent = `${live().length} entries · vault ${S.vault.vid.slice(0, 8)} · ${webauthnOK() ? 'security keys supported here' : 'security keys unavailable (needs HTTPS)'}`;
 }
 $('#st-autolock').addEventListener('change', e => { prefs.autolock = +e.target.value; savePrefs(); bumpIdle(); });
@@ -576,11 +582,92 @@ $('#st-rec').addEventListener('click', async () => {
   touchWrappers(); await persist();
   showRecovery(code, () => { renderSettings(); show('settings'); });
 });
-$('#st-export').addEventListener('click', async () => {
-  await persist();
+/* ---------------- backups: share, download, auto-backup to a synced folder, reminders ---------------- */
+const DAY = 864e5, REMIND_AFTER = 3 * DAY;
+const fsOK = 'showSaveFilePicker' in window;
+let autoHandle = null, autoState = '', autoTimer = null, autoPending = null;
+function idb() {
+  return new Promise((res, rej) => { const r = indexedDB.open('keyvault', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function kvGet(k) { const db = await idb(); return new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); }
+async function kvSet(k, v) { const db = await idb(); return new Promise(res => { const t = db.transaction('kv', 'readwrite'); const st = t.objectStore('kv'); v === undefined ? st.delete(k) : st.put(v, k); t.oncomplete = t.onerror = () => res(); }); }
+function markBackedUp(ver) { prefs.lastBackup = Date.now(); prefs.backedUpVer = Math.max(prefs.backedUpVer || 0, ver || 0); savePrefs(); }
+const needsBackup = () => S.vault && S.key && live().length > 0 && (S.vault.updated || 0) > (prefs.backedUpVer || 0) && Date.now() - (prefs.lastBackup || 0) > REMIND_AFTER;
+function ago(t) { if (!t) return 'never'; const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; }
+
+async function shareBackup() {
+  const json = JSON.stringify(S.vault), ver = S.vault.updated, name = `keyvault-backup-${today()}`;
+  // Some platforms (e.g. Chrome on Android) only share whitelisted types, so fall back to .txt; restore accepts both.
+  const candidates = [new File([json], name + '.json', { type: 'application/json' }), new File([json], name + '.txt', { type: 'text/plain' })];
+  const file = navigator.canShare && candidates.find(f => { try { return navigator.canShare({ files: [f] }); } catch { return false; } });
+  if (!file) return downloadBackup();
+  try {
+    await navigator.share({ files: [file], title: 'KeyVault backup', text: 'Encrypted KeyVault backup' });
+    markBackedUp(ver); updateBackupUI(); toast('Backup shared');
+  } catch (e) { if (e.name !== 'AbortError') { toast('Sharing failed, so the backup was downloaded instead', 4000); downloadBackup(); } }
+}
+function downloadBackup() {
   download(`keyvault-backup-${today()}.json`, JSON.stringify(S.vault), 'application/json');
-  toast('Encrypted backup downloaded');
+  markBackedUp(S.vault.updated); updateBackupUI(); toast('Encrypted backup downloaded');
+}
+$('#st-share').addEventListener('click', shareBackup);
+$('#st-export').addEventListener('click', downloadBackup);
+$('#banner-go').addEventListener('click', async () => {
+  if (autoHandle && autoState === 'needs-permission') { if (await autoPerm(true)) { scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); } return; }
+  shareBackup();
 });
+
+async function autoInit() { if (fsOK) autoHandle = (await kvGet('autoHandle').catch(() => null)) || null; }
+async function autoPerm(ask) {
+  if (!autoHandle) return false;
+  const o = { mode: 'readwrite' };
+  try {
+    if ((await autoHandle.queryPermission(o)) === 'granted') return true;
+    return ask && (await autoHandle.requestPermission(o)) === 'granted';
+  } catch { return false; }
+}
+function scheduleAuto(json, ver, delay = 1200) {
+  if (!autoHandle) return;
+  autoPending = { json, ver };
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(autoWrite, delay);
+}
+async function autoWrite() {
+  const job = autoPending; if (!job || !autoHandle) return;
+  try {
+    if (!(await autoPerm(false))) { autoState = 'needs-permission'; return updateBackupUI(); }
+    const w = await autoHandle.createWritable();
+    await w.write(job.json); await w.close();
+    autoPending = null; autoState = 'ok'; markBackedUp(job.ver);
+  } catch (e) { autoState = 'error: ' + e.message; }
+  updateBackupUI();
+}
+$('#st-auto').addEventListener('click', async () => {
+  try {
+    const h = await window.showSaveFilePicker({ suggestedName: 'keyvault-backup.json', types: [{ description: 'KeyVault backup', accept: { 'application/json': ['.json'] } }] });
+    autoHandle = h; await kvSet('autoHandle', h);
+    scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0);
+    toast(`Auto-backup on: ${h.name}`, 4000);
+  } catch (e) { if (e.name !== 'AbortError') toast('Could not set up auto-backup: ' + e.message, 5000); }
+});
+$('#st-auto-off').addEventListener('click', async () => {
+  autoHandle = null; autoState = ''; await kvSet('autoHandle', undefined); updateBackupUI(); toast('Auto-backup turned off');
+});
+function updateBackupUI() {
+  const b = $('#banner');
+  if (S.key && autoHandle && autoState === 'needs-permission') {
+    b.hidden = false; $('#banner-t').textContent = `Auto-backup to “${autoHandle.name}” needs your permission again.`; $('#banner-go').textContent = 'Allow';
+  } else if (needsBackup()) {
+    b.hidden = false; $('#banner-t').textContent = `You have changes that aren't backed up yet (last backup on this device: ${ago(prefs.lastBackup)}).`; $('#banner-go').textContent = 'Back up now';
+  } else b.hidden = true;
+  if (!S.vault) return;
+  $('#st-last').textContent = `Last backup from this device: ${prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : 'never'}`;
+  $('#st-auto-box').hidden = !fsOK;
+  $('#st-auto').textContent = autoHandle ? 'Change backup file' : 'Choose backup file';
+  $('#st-auto-off').hidden = !autoHandle;
+  $('#st-auto-t').textContent = !autoHandle ? 'Off' : autoState === 'ok' ? `On: saving to “${autoHandle.name}” (last saved ${new Date(prefs.lastBackup).toLocaleTimeString()})`
+    : autoState === 'needs-permission' ? `On, but paused: tap “Allow” in the banner to resume saving to “${autoHandle.name}”` : autoState.startsWith('error') ? `Problem: ${autoState.slice(7)}` : `On: saving to “${autoHandle.name}”`;
+}
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
@@ -691,4 +778,5 @@ async function importCSV(text) {
 /* ---------------- boot ---------------- */
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 S.vault = loadVault();
+autoInit().catch(() => {});
 if (S.vault) showLock(); else show('setup');

@@ -28,8 +28,13 @@ Use the **same URL on every device**. Security key registrations are tied to the
 - Android: Chrome with USB-C or NFC keys.
 - iPhone/iPad: iOS 18+ supports PRF. Support for external keys over NFC or USB-C depends on the iOS version, so test it first. If it doesn't work, keep a password unlock on that device.
 
-## Syncing phone ↔ laptop
-Settings → **Export encrypted backup**. Move the file with iCloud, Drive or AirDrop. On the other device, use **Restore** (first time) or **Import / merge** (later). The newest edit of each entry wins. Deletions sync too.
+## Backups & syncing phone ↔ laptop
+- **Share backup** (Settings): opens your phone's or computer's share menu, so you can save the encrypted backup to Google Drive, email it to yourself, and so on.
+- **Auto-backup to a folder** (Chrome/Edge on a computer): pick a file inside your Google Drive, OneDrive or Dropbox folder once, and every change is saved there automatically.
+- **Reminder**: a banner appears when changes haven't been backed up for 3 days.
+- On another device, open the backup and choose **Restore** (first time) or **Import / merge** (later). The newest edit of each entry wins, and deletions sync too.
+
+**Lost every device?** On any browser, open the app, restore the backup from Drive or email, and unlock with your password, security key or recovery code.
 
 ## Recommendations
 - Register **two** security keys, and keep one somewhere safe.

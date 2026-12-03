@@ -70,3 +70,6 @@ dialog .card{max-height:calc(100dvh - 32px);overflow:auto}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:.2s;max-width:calc(100vw - 32px);z-index:60;font-size:.92rem}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 [hidden]{display:none!important}
+.banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:color-mix(in srgb,var(--warn) 14%,var(--card));border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:14px;padding:10px 12px;margin-bottom:10px;font-size:.92rem}
+.banner span{flex:1;min-width:180px}.banner .btn{min-height:38px;padding:6px 14px}
+.mt{margin-top:16px}
