@@ -1208,3 +1208,6 @@ autoInit().catch(() => {});
 $('#s-gdrive').hidden = !GCID;
 if (oauthPopupReturn) { $('#loading p').textContent = 'Connected to Google Drive. You can close this window.'; show('loading'); }
 else if (S.vault) showLock(); else show('setup');
+window.__kvBooted?.();
+try { sessionStorage.removeItem('kv-repair'); } catch {}
+if (/[?&]fresh=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);

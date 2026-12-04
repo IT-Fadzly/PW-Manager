@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="en">
+<!-- APP VERSION: bump ?v= on style.css, guard.js, config.js and app.js together on every release -->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -11,10 +12,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=10">
 <title>KeyVault</title>
-<script src="config.js" defer></script>
-<script src="app.js" defer></script>
+<script src="guard.js?v=10" defer></script>
+<script src="config.js?v=10" defer></script>
+<script src="app.js?v=10" defer></script>
 </head>
 <body>
 <main>
