@@ -24,7 +24,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const STORE = 'keyvault.v1', PREFS = 'keyvault.prefs';
 const PBKDF2_ITER = 600000, REC_ITER = 210000;
-const S = { vault: null, dek: null, key: null, items: [], idle: null, hiddenAt: 0, editing: null };
+const DEFAULT_GROUPS = ['Personal', 'Office'];
+const S = { vault: null, dek: null, key: null, items: [], groups: [], gupd: 0, filter: '', idle: null, hiddenAt: 0, editing: null };
 let prefs = { autolock: 5 };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS) || '{}')); } catch {}
 const savePrefs = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} };
@@ -83,7 +84,7 @@ async function persist(opts = {}) {
   const v = S.vault;
   // wrapper metadata is bound inside the authenticated payload so a tampered backup can't swap unlock methods
   const meta = { wupd: v.wupd || 0, wids: v.wrappers.map(w => w.id).sort(), kdfSalt: v.kdf.salt };
-  v.data = await seal(S.key, enc.encode(JSON.stringify({ items: S.items, meta })), dAad(v));
+  v.data = await seal(S.key, enc.encode(JSON.stringify({ items: S.items, groups: S.groups, gupd: S.gupd, meta })), dAad(v));
   v.updated = Date.now();
   writeVault(v);
   scheduleAuto(JSON.stringify(v), v.updated);
@@ -233,7 +234,7 @@ $('#setupForm').addEventListener('submit', async e => {
     S.vault.wrappers.push(await makeWrapper('pw', await pwIkm(p1)));
     const code = newRecoveryCode();
     S.vault.wrappers.push(await makeRecovery(code));
-    S.items = [];
+    S.items = []; S.groups = [...DEFAULT_GROUPS]; S.gupd = Date.now();
     await persist();
     $('#setupForm').reset(); meter($('#s-meter'), $('#s-meter-t'), '');
     navigator.storage?.persist?.().catch(() => {});
@@ -265,7 +266,8 @@ function showLock(msg = '') {
 async function finishUnlock(dekBytes, how) {
   await useDek(dekBytes);
   try {
-    S.items = S.vault.data ? JSON.parse(dec.decode(await unseal(S.key, S.vault.data, dAad(S.vault)))).items : [];
+    const p = S.vault.data ? JSON.parse(dec.decode(await unseal(S.key, S.vault.data, dAad(S.vault)))) : { items: [] };
+    S.items = p.items || []; S.groups = p.groups || [...DEFAULT_GROUPS]; S.gupd = p.gupd || 0; S.filter = '';
   } catch { lock(); throw new Error('Vault data is corrupted or was tampered with.'); }
   $('#l-pw').value = '';
   enterVault();
@@ -335,7 +337,7 @@ $('#l-rec').addEventListener('click', async () => {
 function lock() {
   clearTimeout(G.timer);
   if (S.dek) S.dek.fill(0);
-  S.dek = S.key = null; S.items = []; S.editing = null;
+  S.dek = S.key = null; S.items = []; S.groups = []; S.filter = ''; S.editing = null;
   clearTimeout(S.idle);
   if ($('#edit').open) $('#edit').close();
   if ($('#dlg').open) $('#dlg').close();
@@ -366,26 +368,126 @@ function enterVault() {
   if (autoHandle) autoPerm(false).then(ok => { if (ok) { autoState = autoState || 'ok'; if ((S.vault.updated || 0) > (prefs.backedUpVer || 0)) scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); } else autoState = 'needs-permission'; updateBackupUI(); });
 }
 function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+const hasGroup = name => S.groups.some(g => g.toLowerCase() === String(name).toLowerCase());
+/** All groups in display order: the saved list, then any group names found only on entries. */
+function allGroups() {
+  const out = [...S.groups];
+  for (const i of live()) if (i.group && !out.some(g => g.toLowerCase() === i.group.toLowerCase())) out.push(i.group);
+  return out;
+}
+const sameGroup = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
+function renderChips() {
+  const items = live(), count = f => items.filter(f).length;
+  const chip = (key, label, n) => el('button', { class: 'chip' + (S.filter === key ? ' on' : ''), type: 'button', onclick: () => { S.filter = key; renderList(); } },
+    label, n != null ? el('span', { class: 'n' }, String(n)) : null);
+  const kids = [chip('', 'All', items.length)];
+  if (items.some(i => i.fav)) kids.push(chip('★', '★ Favorites', count(i => i.fav)));
+  for (const g of allGroups()) {
+    const c = chip('g:' + g, g, count(i => sameGroup(i.group, g)));
+    c.prepend(el('i', { class: 'dot' })); c.firstChild.style.background = `hsl(${hue(g)} 60% 50%)`;
+    kids.push(c);
+  }
+  if (items.some(i => !i.group) && allGroups().length) kids.push(chip('∅', 'No group', count(i => !i.group)));
+  kids.push(el('button', { class: 'chip add', type: 'button', title: 'Manage groups', 'aria-label': 'Manage groups', onclick: manageGroups }, '＋ Groups'));
+  $('#chips').replaceChildren(...kids);
+  if (S.filter.startsWith('g:') && !allGroups().some(g => sameGroup(g, S.filter.slice(2)))) S.filter = '';
+}
 function renderList() {
+  renderChips();
   const q = $('#q').value.trim().toLowerCase();
+  const f = S.filter;
+  const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
   const items = live()
-    .filter(i => !q || [i.title, i.user, i.url, i.notes].some(x => (x || '').toLowerCase().includes(q)))
-    .sort((a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }));
+    .filter(i => q ? [i.title, i.user, i.url, i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
+      : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : sameGroup(i.group, f.slice(2)))
+    .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
   const userSvg = () => svgEl('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
-  $('#list').replaceChildren(...items.map(i => {
+  const row = (i, showGroup) => {
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
+    const sub = [i.user || i.url || ''];
     return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
-      el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null), el('span', {}, i.user || i.url || '')),
+      el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
+        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, i.group) : null, sub[0])),
       i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
       i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
-  }));
-  $('#empty').hidden = live().length > 0;
-  $('#empty').textContent = live().length ? '' : 'No entries yet. Tap + to add one.';
-  if (live().length && !items.length) { $('#empty').hidden = false; $('#empty').textContent = 'No matches.'; }
+  };
+  let rows;
+  if (!q && !f && items.some(i => i.group)) { // "All": sections per group
+    rows = [];
+    for (const g of [...allGroups(), '']) {
+      const its = items.filter(i => g ? sameGroup(i.group, g) : !i.group);
+      if (!its.length) continue;
+      rows.push(el('li', { class: 'section' }, g || 'No group', el('span', {}, String(its.length))));
+      rows.push(...its.map(i => row(i, false)));
+    }
+  } else rows = items.map(i => row(i, !!q));
+  $('#list').replaceChildren(...rows);
+  const e = $('#empty');
+  e.hidden = items.length > 0;
+  e.textContent = !live().length ? 'No entries yet. Tap + to add one.' : q ? 'No matches.' : 'No entries in this group yet. Tap + to add one.';
+}
+function cleanGroupName(n) { return String(n || '').trim().replace(/\s+/g, ' ').slice(0, 30); }
+/** Prompt for a new group name; returns the name or null. */
+async function newGroup() {
+  const r = await ask('New group', [{ name: 'n', label: 'Group name', placeholder: 'e.g. Banking, Shopping, Family', required: true }], { ok: 'Create' });
+  const n = cleanGroupName(r?.n);
+  if (!n) return null;
+  if (hasGroup(n) || allGroups().some(g => sameGroup(g, n))) { toast('That group already exists'); return allGroups().find(g => sameGroup(g, n)); }
+  S.groups.push(n); S.gupd = Date.now();
+  await persist();
+  return n;
+}
+async function manageGroups() {
+  const d = $('#dlg');
+  const render = () => {
+    const counts = g => live().filter(i => sameGroup(i.group, g)).length;
+    const list = el('ul', { class: 'keys' }, allGroups().map(g => {
+      const dot = el('i', { class: 'dot' }); dot.style.background = `hsl(${hue(g)} 60% 50%)`;
+      return el('li', {}, dot, el('div', {}, el('b', {}, g), el('small', {}, `${counts(g)} entr${counts(g) === 1 ? 'y' : 'ies'}`)),
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => renameGroup(g).then(render) }, 'Rename'),
+        el('button', { class: 'btn danger ghost', type: 'button', onclick: () => deleteGroup(g).then(render) }, 'Delete'));
+    }));
+    if (!allGroups().length) list.append(el('li', { class: 'muted' }, 'No groups yet.'));
+    const card = el('div', { class: 'card' }, el('h2', {}, 'Groups'),
+      el('p', { class: 'muted' }, 'Organize entries into groups such as Personal, Office, Banking or Family. Groups are encrypted and sync with your vault.'),
+      list,
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: async () => { d.close(); await newGroup(); renderList(); manageGroups(); } }, '＋ New group'),
+        el('span', { class: 'grow' }), el('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Done')));
+    d.onclose = () => renderList();
+    d.replaceChildren(card);
+    if (!d.open) d.showModal();
+  };
+  async function renameGroup(g) {
+    d.close();
+    const r = await ask('Rename group', [{ name: 'n', label: 'New name', value: g, required: true }], { ok: 'Rename' });
+    const n = cleanGroupName(r?.n);
+    if (n && n !== g) {
+      if (!sameGroup(n, g) && allGroups().some(x => sameGroup(x, n))) toast('A group with that name already exists');
+      else {
+        const now = Date.now();
+        for (const i of live()) if (sameGroup(i.group, g)) { i.group = n; i.updated = now; }
+        const idx = S.groups.findIndex(x => sameGroup(x, g));
+        if (idx >= 0) S.groups[idx] = n; else S.groups.push(n);
+        S.gupd = now; if (S.filter === 'g:' + g) S.filter = 'g:' + n;
+        await persist(); toast('Group renamed');
+      }
+    }
+  }
+  async function deleteGroup(g) {
+    d.close();
+    const n = live().filter(i => sameGroup(i.group, g)).length;
+    if (!(await confirmBox(`Delete “${g}”?`, n ? `Its ${n} entr${n === 1 ? 'y' : 'ies'} will NOT be deleted. They'll move to “No group”.` : 'This group is empty.', 'Delete group'))) return;
+    const now = Date.now();
+    for (const i of live()) if (sameGroup(i.group, g)) { i.group = ''; i.updated = now; }
+    S.groups = S.groups.filter(x => !sameGroup(x, g)); S.gupd = now;
+    if (S.filter === 'g:' + g) S.filter = '';
+    await persist(); toast('Group deleted');
+  }
+  render();
 }
 function svgEl(inner) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -413,6 +515,20 @@ $('#e-eye').addEventListener('click', () => { const p = $('#e-pass'); p.type = p
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copy($('#' + b.dataset.copy).value, b.dataset.copy === 'e-pass' ? 'Password copied' : 'Username copied')));
 $('#e-cancel').addEventListener('click', () => $('#edit').close());
 
+function fillGroupSelect(value) {
+  const sel = $('#e-group');
+  const gs = allGroups();
+  if (value && !gs.some(g => sameGroup(g, value))) gs.push(value);
+  sel.replaceChildren(el('option', { value: '' }, 'No group'), ...gs.map(g => el('option', { value: g }, g)), el('option', { value: '__new__' }, '＋ New group…'));
+  sel.value = gs.find(g => sameGroup(g, value)) || '';
+  sel.dataset.prev = sel.value;
+}
+$('#e-group').addEventListener('change', async e => {
+  const sel = e.target;
+  if (sel.value !== '__new__') { sel.dataset.prev = sel.value; return; }
+  const n = await newGroup();
+  fillGroupSelect(n || sel.dataset.prev || '');
+});
 function openEditor(item) {
   S.editing = item;
   $('#editForm').reset();
@@ -423,6 +539,7 @@ function openEditor(item) {
   $('#e-url').value = item?.url || '';
   $('#e-notes').value = item?.notes || '';
   $('#e-fav').checked = !!item?.fav;
+  fillGroupSelect(item ? item.group || '' : S.filter.startsWith('g:') ? S.filter.slice(2) : '');
   $('#e-del').hidden = !item;
   $('#e-meta').textContent = item ? `Last changed ${new Date(item.updated).toLocaleString()}` : '';
   $('#gen').open = !item;
@@ -434,7 +551,7 @@ function openEditor(item) {
 $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   const now = Date.now();
-  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: $('#e-url').value.trim(), notes: $('#e-notes').value, fav: $('#e-fav').checked };
+  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: $('#e-url').value.trim(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
   const it = S.editing;
   if (it) {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
@@ -683,7 +800,7 @@ function updateBackupUI() {
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['name', 'url', 'username', 'password', 'note'], ...live().map(i => [i.title, i.url, i.user, i.pass, i.notes])];
+  const rows = [['name', 'url', 'username', 'password', 'note', 'folder'], ...live().map(i => [i.title, i.url, i.user, i.pass, i.notes, i.group || ''])];
   download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 });
 $('#st-erase').addEventListener('click', async () => {
@@ -717,6 +834,14 @@ $('#file').addEventListener('change', async e => {
     await importBackup(v);
   } catch (x) { busy(false); toast('Import failed: ' + keyErr(x), 6000); }
 });
+/** Group list: the most recently edited list wins (so renames/deletes sync); groups used by entries always show. */
+function mergeGroups(groups, gupd, union = false) {
+  if (!Array.isArray(groups)) return false;
+  const before = JSON.stringify(S.groups);
+  if (union) { for (const g of groups) if (!hasGroup(g)) S.groups.push(g); }
+  else if ((gupd || 0) > (S.gupd || 0)) { S.groups = [...groups]; S.gupd = gupd; }
+  return JSON.stringify(S.groups) !== before;
+}
 function merge(incoming) {
   const map = new Map(S.items.map(i => [i.id, i]));
   let added = 0, updated = 0;
@@ -735,7 +860,8 @@ async function openSameVault(v) {
   const authentic = p.meta && p.meta.wupd === v.wupd && p.meta.kdfSalt === v.kdf.salt && JSON.stringify(p.meta.wids) === JSON.stringify(ids);
   let wrappersChanged = false;
   if (authentic && (v.wupd || 0) > (S.vault.wupd || 0)) { S.vault.wrappers = v.wrappers; S.vault.kdf = v.kdf; S.vault.wupd = v.wupd; wrappersChanged = true; }
-  return { items: p.items, wrappersChanged };
+  const groupsChanged = mergeGroups(p.groups, p.gupd);
+  return { items: p.items, wrappersChanged: wrappersChanged || groupsChanged };
 }
 async function importBackup(v, opts = {}) {
   let items, sameVault = v.vid === S.vault.vid;
@@ -751,7 +877,8 @@ async function importBackup(v, opts = {}) {
     for (const w of v.wrappers.filter(w => w.type === 'rec')) if (!dk) dk = await tryWrapper(w, await pbkdf2(normCode(r.s), unb64(w.rsalt), w.riter));
     if (!dk) { busy(false); return toast('Could not decrypt that backup.', 4000); }
     const k = await crypto.subtle.importKey('raw', dk, 'AES-GCM', false, ['decrypt']);
-    items = JSON.parse(dec.decode(await unseal(k, v.data, dAad(v)))).items;
+    const op = JSON.parse(dec.decode(await unseal(k, v.data, dAad(v))));
+    items = op.items; if (mergeGroups(op.groups, op.gupd, true)) S.gupd = Date.now();
     dk.fill(0);
   }
   const { added, updated } = merge(items);
@@ -776,13 +903,14 @@ async function importCSV(text) {
   if (rows.length < 2) return toast('CSV has no rows');
   const h = rows[0].map(x => x.trim().toLowerCase());
   const col = (...names) => { for (const n of names) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
-  const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), notes: col('note', 'notes', 'extra', 'comments') };
+  const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), notes: col('note', 'notes', 'extra', 'comments'), group: col('folder', 'grouping', 'group', 'category') };
   if (c.pass < 0) return toast('CSV needs a “password” column', 4000);
   const now = Date.now(), seen = new Set(live().map(i => `${i.title}|${i.user}|${i.pass}`));
   let n = 0;
   for (const r of rows.slice(1)) {
     const g = k => (c[k] >= 0 ? (r[c[k]] || '').trim() : '');
-    const it = { id: b64u(rnd(12)), title: g('title') || g('url').replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), fav: false, created: now, updated: now };
+    const it = { id: b64u(rnd(12)), title: g('title') || g('url').replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), group: cleanGroupName(g('group').split(/[\\/]/).pop()), fav: false, created: now, updated: now };
+    if (it.group && !hasGroup(it.group)) { S.groups.push(it.group); S.gupd = now; }
     const sig = `${it.title}|${it.user}|${it.pass}`;
     if (seen.has(sig)) continue;
     seen.add(sig); S.items.push(it); n++;

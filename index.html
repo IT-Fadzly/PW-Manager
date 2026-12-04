@@ -82,6 +82,7 @@
     <span id="banner-t"></span>
     <button class="btn primary" id="banner-go" type="button">Back up now</button>
   </div>
+  <nav id="chips" class="chips" aria-label="Groups"></nav>
   <ul id="list" class="list"></ul>
   <p id="empty" class="muted center" hidden>No entries yet. Tap <b>+</b> to add one.</p>
 </section>
@@ -172,6 +173,7 @@
   <form id="editForm" class="card">
     <h2 id="e-h">New entry</h2>
     <label>Name<input id="e-title" required autocomplete="off" placeholder="e.g. Gmail"></label>
+    <label>Group<select id="e-group"></select></label>
     <label>Username / email
       <span class="field"><input id="e-user" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" data-copy="e-user" title="Copy" aria-label="Copy username"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
     </label>
