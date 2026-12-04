@@ -12,11 +12,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 <title>KeyVault</title>
-<script src="guard.js?v=10" defer></script>
-<script src="config.js?v=10" defer></script>
-<script src="app.js?v=10" defer></script>
+<script src="guard.js?v=11" defer></script>
+<script src="config.js?v=11" defer></script>
+<script src="app.js?v=11" defer></script>
 </head>
 <body>
 <main>
@@ -177,8 +177,8 @@
     <h2 id="e-h">New entry</h2>
     <label>Name<input id="e-title" required autocomplete="off" placeholder="e.g. Gmail"></label>
     <label>Group<select id="e-group"></select></label>
-    <label>Username / email
-      <span class="field"><input id="e-user" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" data-copy="e-user" title="Copy" aria-label="Copy username"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
+    <label>Username / email / ID
+      <span class="field"><input id="e-user" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" data-copy="e-user" title="Copy" aria-label="Copy username or ID"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
     </label>
     <label>Password
       <span class="field"><input id="e-pass" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" id="e-eye" title="Show / hide" aria-label="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="icon sm" data-copy="e-pass" title="Copy" aria-label="Copy password"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
@@ -198,6 +198,10 @@
         <div class="row"><button type="button" class="btn ghost" id="g-new">Regenerate</button><button type="button" class="btn" id="g-use">Use this password</button></div>
       </div>
     </details>
+    <div class="lbl" id="e-logins-l" hidden></div>
+    <div id="e-logins" class="logins"></div>
+    <button type="button" class="link addurl" id="e-addlogin">＋ Add another ID</button>
+    <p class="hint">Several IDs (e.g. remote desktop IDs or staff IDs)? Add them here. Leave an ID's password blank to use the main password, or give it its own.</p>
     <div class="lbl" id="e-urls-l">Website</div>
     <div id="e-urls" class="urls"></div>
     <button type="button" class="link addurl" id="e-addurl">＋ Add another website</button>

@@ -226,6 +226,21 @@ function safeUrl(u) {
     return okProto && okHost ? x.href : null; } catch { return null; }
 }
 /** A real link (most reliable way to open a site, including from an installed app on a phone). */
+/** Pop-up listing every ID of an entry, each with Copy ID / Copy password. */
+function pickLogin(i) {
+  const d = $('#dlg');
+  const cp = (txt, what) => { copy(txt, what); d.close(); };
+  const rows = itemLogins(i).filter(l => l.user || l.pass).map((l, n) => el('li', { class: 'grp' },
+    el('div', {}, el('b', {}, l.user || '(no ID)'), el('small', {}, n === 0 || !l.pass ? 'Main password' : 'Own password')),
+    el('span', { class: 'acts' },
+      el('button', { class: 'btn ghost', type: 'button', disabled: !l.user, onclick: () => cp(l.user, 'ID copied') }, 'Copy ID'),
+      el('button', { class: 'btn ghost', type: 'button', disabled: !loginPass(i, l), onclick: () => cp(loginPass(i, l), 'Password copied') }, 'Copy password'))));
+  d.onclose = null;
+  d.replaceChildren(el('div', { class: 'card' }, el('h2', {}, i.title || 'Entry'), el('p', { class: 'muted' }, 'Choose which ID to copy.'),
+    el('ul', { class: 'keys' }, rows),
+    el('div', { class: 'row' }, el('span', { class: 'grow' }), el('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Close'))));
+  d.showModal();
+}
 /** Website links for a list row: the first two, then "+N more" which reveals the rest. */
 function siteLinks(sites) {
   const box = el('div', { class: 'sites' }, sites.slice(0, 2).map(h => siteLink(h, 'site', siteName(h))));
@@ -240,6 +255,9 @@ function siteLink(href, cls, content, label) {
     onclick: e => e.stopPropagation(), onkeydown: e => e.stopPropagation() }, content);
 }
 const siteName = href => { try { const u = new URL(href); return u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : ''); } catch { return href; } };
+/** All logins (IDs) of an entry. The first uses the main password; others may have their own (empty = main). */
+const itemLogins = i => (Array.isArray(i.logins) && i.logins.length ? i.logins : [{ user: i.user || '', pass: '' }]);
+const loginPass = (i, l) => l.pass || i.pass || '';
 /** All websites of an entry (newer entries keep a list in `urls`; `url` is always the first one). */
 const itemUrls = i => (Array.isArray(i.urls) && i.urls.length ? i.urls : i.url ? [i.url] : []);
 const normUrl = u => { u = String(u || '').trim(); const h = safeUrl(u); return h && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? h : u; };
@@ -456,7 +474,7 @@ function renderList() {
   const f = S.filter, fg = f.startsWith('g:') ? f.slice(2) : null;
   const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
   const items = live()
-    .filter(i => q ? [i.title, i.user, ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
+    .filter(i => q ? [i.title, ...itemLogins(i).map(l => l.user), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
       : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : (parentOf(fg) ? sameGroup(i.group, fg) : isUnder(i.group, fg)))
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
@@ -464,17 +482,18 @@ function renderList() {
   const extSvg = () => svgEl('<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
   const row = (i, showGroup) => {
-    const sites = itemUrls(i).map(safeUrl).filter(Boolean), site = sites[0];
+    const sites = itemUrls(i).map(safeUrl).filter(Boolean), site = sites[0], logins = itemLogins(i).filter(l => l.user || l.pass);
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
     return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
-        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || (site ? '' : itemUrls(i)[0] || '')),
+        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || (site ? '' : itemUrls(i)[0] || ''),
+          logins.length > 1 ? el('em', { class: 'idtag' }, `+${logins.length - 1} more ID${logins.length > 2 ? 's' : ''}`) : null),
         sites.length ? siteLinks(sites) : null),
       site ? siteLink(site, 'icon sm', extSvg(), 'Open website') : null,
-      i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
-      i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
+      logins.length > 1 ? copyBtn('Choose ID to copy', () => pickLogin(i), userSvg) : i.user ? copyBtn('Copy username / ID', () => copy(i.user, 'ID copied'), userSvg) : null,
+      logins.length > 1 ? copyBtn('Choose ID and copy its password', () => pickLogin(i), keySvg) : i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
   };
   const sections = (paths, label) => {
     const out = [];
@@ -612,6 +631,27 @@ function fixUrlRows() {
   rows.forEach((r, n) => { r.querySelector('.rm').hidden = rows.length === 1; const i = r.querySelector('input'); i.id = n ? '' : 'e-url'; r.querySelector('a').id = n ? '' : 'e-open'; });
   $('#e-urls-l').textContent = rows.length > 1 ? `Websites (${rows.length})` : 'Website';
 }
+const COPY_SVG = '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>';
+const EYE_SVG = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+/** An extra ID row in the editor: ID + its own password (blank = same as the main password). */
+function loginRow(l = { user: '', pass: '' }) {
+  const u = el('input', { class: 'l-user', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'ID / username', value: l.user, 'aria-label': 'ID' });
+  const pw = el('input', { class: 'l-pass', type: 'password', autocomplete: 'new-password', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Same as main password', value: l.pass, 'aria-label': 'Password for this ID' });
+  const ib = (title, svg, fn) => el('button', { type: 'button', class: 'icon sm', title, 'aria-label': title, onclick: fn }, svgEl(svg));
+  const card = el('div', { class: 'login-row' },
+    el('span', { class: 'field' }, u, ib('Copy ID', COPY_SVG, () => copy(u.value, 'ID copied')),
+      ib('Remove this ID', '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>', () => { card.remove(); fixLoginRows(); })),
+    el('span', { class: 'field' }, pw, ib('Show / hide', EYE_SVG, () => { pw.type = pw.type === 'password' ? 'text' : 'password'; }),
+      ib('Copy password', COPY_SVG, () => copy(pw.value || $('#e-pass').value, 'Password copied'))),
+    el('button', { type: 'button', class: 'link sm', onclick: () => { pw.value = genPassword(+$('#g-len').value, { lower: true, upper: true, digits: true, symbols: $('#g-symbols').checked }); pw.type = 'text'; } }, 'Generate a different password for this ID'));
+  $('#e-logins').append(card); fixLoginRows();
+  return u;
+}
+function fixLoginRows() { const n = $('#e-logins').children.length; $('#e-logins-l').textContent = n ? `More IDs (${n})` : ''; $('#e-logins-l').hidden = !n; }
+const editorLogins = () => [{ user: $('#e-user').value.trim(), pass: '' },
+  ...[...document.querySelectorAll('#e-logins .login-row')].map(r => ({ user: r.querySelector('.l-user').value.trim(), pass: r.querySelector('.l-pass').value }))
+    .filter(l => l.user || l.pass)];
+$('#e-addlogin').addEventListener('click', () => loginRow().focus());
 const editorUrls = () => [...document.querySelectorAll('#e-urls .e-url')].map(i => normUrl(i.value)).filter(Boolean);
 $('#e-addurl').addEventListener('click', () => urlRow().focus());
 
@@ -637,7 +677,9 @@ function openEditor(item) {
   $('#editForm').reset();
   $('#e-h').textContent = item ? 'Edit entry' : 'New entry';
   $('#e-title').value = item?.title || '';
-  $('#e-user').value = item?.user || '';
+  const ls = item ? itemLogins(item) : [];
+  $('#e-user').value = ls[0]?.user || '';
+  $('#e-logins').replaceChildren(); ls.slice(1).forEach(l => loginRow(l)); fixLoginRows();
   $('#e-pass').value = item?.pass || ''; $('#e-pass').type = 'password';
   $('#e-urls').replaceChildren();
   const us = item ? itemUrls(item) : [];
@@ -656,10 +698,11 @@ function openEditor(item) {
 $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   const now = Date.now();
-  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: editorUrls()[0] || '', urls: editorUrls(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
+  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), logins: editorLogins(), pass: $('#e-pass').value, url: editorUrls()[0] || '', urls: editorUrls(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
   const it = S.editing;
   if (it) {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
+    for (const old of itemLogins(it).slice(1)) { const nw = data.logins.find(l => l.user === old.user); if (old.pass && nw && nw.pass !== old.pass) it.history = [{ pass: old.pass, user: old.user, until: now }, ...(it.history || [])].slice(0, 5); }
     Object.assign(it, data, { updated: now });
   } else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
   try { await persist(); $('#edit').close(); renderList(); updateBackupUI(); toast('Saved'); }
@@ -905,7 +948,7 @@ function updateBackupUI() {
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls'], ...live().map(i => [i.title, itemUrls(i)[0] || '', i.user, i.pass, i.notes, i.group || '', itemUrls(i).slice(1).join(' ')])];
+  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls'], ...live().flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' ')]))];
   download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 });
 $('#st-erase').addEventListener('click', async () => {

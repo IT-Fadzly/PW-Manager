@@ -110,3 +110,7 @@ a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
 .icon.rm{color:var(--muted)}
 .meta .sites{display:flex;flex-wrap:wrap;column-gap:12px;align-items:center}
 .meta .sites .more{background:none;border:0;padding:2px 0;font:inherit;font-size:.82rem;font-weight:700;color:var(--muted);cursor:pointer}
+.logins{display:grid;gap:8px;margin-top:6px}
+.login-row{display:grid;gap:6px;border:1px solid var(--line);border-radius:12px;padding:10px;background:color-mix(in srgb,var(--field) 50%,transparent)}
+.link.sm{font-size:.84rem;font-weight:600;padding:2px 0;justify-self:start}
+.idtag{font-style:normal;font-size:.75rem;font-weight:700;color:var(--muted);background:var(--field);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px}
