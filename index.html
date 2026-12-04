@@ -12,11 +12,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 <title>KeyVault</title>
-<script src="guard.js?v=11" defer></script>
-<script src="config.js?v=11" defer></script>
-<script src="app.js?v=11" defer></script>
+<script src="guard.js?v=12" defer></script>
+<script src="config.js?v=12" defer></script>
+<script src="app.js?v=12" defer></script>
 </head>
 <body>
 <main>
@@ -177,6 +177,8 @@
     <h2 id="e-h">New entry</h2>
     <label>Name<input id="e-title" required autocomplete="off" placeholder="e.g. Gmail"></label>
     <label>Group<select id="e-group"></select></label>
+    <label id="e-ulabel-w" hidden>Name of this ID<input id="e-ulabel" list="id-names" autocomplete="off" placeholder="e.g. AnyDesk, UltraViewer, TeamViewer"></label>
+    <datalist id="id-names"></datalist>
     <label>Username / email / ID
       <span class="field"><input id="e-user" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" data-copy="e-user" title="Copy" aria-label="Copy username or ID"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
     </label>

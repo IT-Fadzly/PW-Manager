@@ -231,7 +231,7 @@ function pickLogin(i) {
   const d = $('#dlg');
   const cp = (txt, what) => { copy(txt, what); d.close(); };
   const rows = itemLogins(i).filter(l => l.user || l.pass).map((l, n) => el('li', { class: 'grp' },
-    el('div', {}, el('b', {}, l.user || '(no ID)'), el('small', {}, n === 0 || !l.pass ? 'Main password' : 'Own password')),
+    el('div', {}, el('b', {}, l.label || l.user || '(no ID)'), el('small', {}, [l.label ? l.user : '', n === 0 || !l.pass ? 'Main password' : 'Own password'].filter(Boolean).join(' · '))),
     el('span', { class: 'acts' },
       el('button', { class: 'btn ghost', type: 'button', disabled: !l.user, onclick: () => cp(l.user, 'ID copied') }, 'Copy ID'),
       el('button', { class: 'btn ghost', type: 'button', disabled: !loginPass(i, l), onclick: () => cp(loginPass(i, l), 'Password copied') }, 'Copy password'))));
@@ -474,7 +474,7 @@ function renderList() {
   const f = S.filter, fg = f.startsWith('g:') ? f.slice(2) : null;
   const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
   const items = live()
-    .filter(i => q ? [i.title, ...itemLogins(i).map(l => l.user), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
+    .filter(i => q ? [i.title, ...itemLogins(i).flatMap(l => [l.user, l.label]), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
       : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : (parentOf(fg) ? sameGroup(i.group, fg) : isUnder(i.group, fg)))
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
@@ -488,7 +488,7 @@ function renderList() {
     return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
-        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || (site ? '' : itemUrls(i)[0] || ''),
+        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, (logins[0]?.label && i.user ? `${logins[0].label}: ${i.user}` : i.user) || (site ? '' : itemUrls(i)[0] || ''),
           logins.length > 1 ? el('em', { class: 'idtag' }, `+${logins.length - 1} more ID${logins.length > 2 ? 's' : ''}`) : null),
         sites.length ? siteLinks(sites) : null),
       site ? siteLink(site, 'icon sm', extSvg(), 'Open website') : null,
@@ -635,10 +635,11 @@ const COPY_SVG = '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 1
 const EYE_SVG = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
 /** An extra ID row in the editor: ID + its own password (blank = same as the main password). */
 function loginRow(l = { user: '', pass: '' }) {
+  const nm = el('input', { class: 'l-label', list: 'id-names', autocomplete: 'off', placeholder: 'Name, e.g. AnyDesk, UltraViewer, TeamViewer', value: l.label || '', 'aria-label': 'Name of this ID' });
   const u = el('input', { class: 'l-user', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'ID / username', value: l.user, 'aria-label': 'ID' });
   const pw = el('input', { class: 'l-pass', type: 'password', autocomplete: 'new-password', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Same as main password', value: l.pass, 'aria-label': 'Password for this ID' });
   const ib = (title, svg, fn) => el('button', { type: 'button', class: 'icon sm', title, 'aria-label': title, onclick: fn }, svgEl(svg));
-  const card = el('div', { class: 'login-row' },
+  const card = el('div', { class: 'login-row' }, nm,
     el('span', { class: 'field' }, u, ib('Copy ID', COPY_SVG, () => copy(u.value, 'ID copied')),
       ib('Remove this ID', '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>', () => { card.remove(); fixLoginRows(); })),
     el('span', { class: 'field' }, pw, ib('Show / hide', EYE_SVG, () => { pw.type = pw.type === 'password' ? 'text' : 'password'; }),
@@ -647,9 +648,19 @@ function loginRow(l = { user: '', pass: '' }) {
   $('#e-logins').append(card); fixLoginRows();
   return u;
 }
-function fixLoginRows() { const n = $('#e-logins').children.length; $('#e-logins-l').textContent = n ? `More IDs (${n})` : ''; $('#e-logins-l').hidden = !n; }
-const editorLogins = () => [{ user: $('#e-user').value.trim(), pass: '' },
-  ...[...document.querySelectorAll('#e-logins .login-row')].map(r => ({ user: r.querySelector('.l-user').value.trim(), pass: r.querySelector('.l-pass').value }))
+function fixLoginRows() {
+  const n = $('#e-logins').children.length;
+  $('#e-logins-l').textContent = n ? `More IDs (${n})` : ''; $('#e-logins-l').hidden = !n;
+  $('#e-ulabel-w').hidden = !n && !$('#e-ulabel').value;   // first ID's name only matters once there are several
+}
+const ID_NAMES = ['AnyDesk', 'UltraViewer', 'TeamViewer', 'RustDesk', 'Chrome Remote Desktop', 'Remote Desktop (RDP)', 'Splashtop', 'VNC', 'Parsec', 'Zoho Assist', 'LogMeIn', 'SSH', 'Windows login', 'Router admin', 'Wi-Fi'];
+function fillIdNames() {
+  const used = live().flatMap(i => itemLogins(i).map(l => l.label)).filter(Boolean);
+  const names = [...new Set([...used, ...ID_NAMES])];
+  $('#id-names').replaceChildren(...names.map(n => el('option', { value: n })));
+}
+const editorLogins = () => [{ label: $('#e-ulabel').value.trim(), user: $('#e-user').value.trim(), pass: '' },
+  ...[...document.querySelectorAll('#e-logins .login-row')].map(r => ({ label: r.querySelector('.l-label').value.trim(), user: r.querySelector('.l-user').value.trim(), pass: r.querySelector('.l-pass').value }))
     .filter(l => l.user || l.pass)];
 $('#e-addlogin').addEventListener('click', () => loginRow().focus());
 const editorUrls = () => [...document.querySelectorAll('#e-urls .e-url')].map(i => normUrl(i.value)).filter(Boolean);
@@ -679,6 +690,7 @@ function openEditor(item) {
   $('#e-title').value = item?.title || '';
   const ls = item ? itemLogins(item) : [];
   $('#e-user').value = ls[0]?.user || '';
+  $('#e-ulabel').value = ls[0]?.label || ''; fillIdNames();
   $('#e-logins').replaceChildren(); ls.slice(1).forEach(l => loginRow(l)); fixLoginRows();
   $('#e-pass').value = item?.pass || ''; $('#e-pass').type = 'password';
   $('#e-urls').replaceChildren();
@@ -948,7 +960,7 @@ function updateBackupUI() {
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls'], ...live().flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' ')]))];
+  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls'], ...live().flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [l.label ? `${i.title} (${l.label})` : i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' ')]))];
   download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 });
 $('#st-erase').addEventListener('click', async () => {
