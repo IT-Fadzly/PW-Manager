@@ -216,6 +216,20 @@ function download(name, text, type) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+/** Turn a saved website into a safe, openable https/http link (adds https:// if missing). Returns null otherwise. */
+function safeUrl(u) {
+  u = String(u || '').trim();
+  if (!u || /\s/.test(u)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u.replace(/^\/+/, '');
+  try { const x = new URL(u); const okProto = x.protocol === 'https:' || x.protocol === 'http:';
+    const okHost = x.hostname.includes('.') || x.hostname === 'localhost';
+    return okProto && okHost ? x.href : null; } catch { return null; }
+}
+function openSite(u) {
+  const h = safeUrl(u);
+  if (!h) return toast('That is not a valid web address');
+  window.open(h, '_blank', 'noopener,noreferrer');
+}
 const today = () => new Date().toISOString().slice(0, 10);
 
 /* ---------------- setup ---------------- */
@@ -429,6 +443,7 @@ function renderList() {
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
   const userSvg = () => svgEl('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>');
+  const extSvg = () => svgEl('<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
   const row = (i, showGroup) => {
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
@@ -437,6 +452,7 @@ function renderList() {
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
         el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || i.url || '')),
+      safeUrl(i.url) ? copyBtn('Open website', () => openSite(i.url), extSvg) : null,
       i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
       i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
   };
@@ -553,6 +569,9 @@ $('#e-pass').addEventListener('input', e => meter($('#e-meter'), null, e.target.
 $('#e-eye').addEventListener('click', () => { const p = $('#e-pass'); p.type = p.type === 'password' ? 'text' : 'password'; });
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copy($('#' + b.dataset.copy).value, b.dataset.copy === 'e-pass' ? 'Password copied' : 'Username copied')));
 $('#e-cancel').addEventListener('click', () => $('#edit').close());
+const syncOpenBtn = () => { $('#e-open').disabled = !safeUrl($('#e-url').value); };
+$('#e-url').addEventListener('input', syncOpenBtn);
+$('#e-open').addEventListener('click', () => openSite($('#e-url').value));
 
 function fillGroupSelect(value) {
   const sel = $('#e-group');
@@ -578,7 +597,7 @@ function openEditor(item) {
   $('#e-title').value = item?.title || '';
   $('#e-user').value = item?.user || '';
   $('#e-pass').value = item?.pass || ''; $('#e-pass').type = 'password';
-  $('#e-url').value = item?.url || '';
+  $('#e-url').value = item?.url || ''; syncOpenBtn();
   $('#e-notes').value = item?.notes || '';
   $('#e-fav').checked = !!item?.fav;
   fillGroupSelect(item ? item.group || '' : S.filter.startsWith('g:') ? S.filter.slice(2) : '');
@@ -593,7 +612,7 @@ function openEditor(item) {
 $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   const now = Date.now();
-  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: $('#e-url').value.trim(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
+  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: (u => safeUrl(u) && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? safeUrl(u) : u)($('#e-url').value.trim()), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
   const it = S.editing;
   if (it) {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }

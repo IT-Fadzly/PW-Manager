@@ -98,3 +98,4 @@ dialog .card{max-height:calc(100dvh - 32px);overflow:auto}
 .keys li.grp>div{min-width:110px}
 .keys li.grp .acts{display:flex;gap:2px;margin-left:auto}
 .keys li.grp .btn{padding:6px 9px;min-height:36px;font-size:.88rem}
+.icon:disabled{opacity:.4;cursor:not-allowed}

@@ -196,7 +196,9 @@
         <div class="row"><button type="button" class="btn ghost" id="g-new">Regenerate</button><button type="button" class="btn" id="g-use">Use this password</button></div>
       </div>
     </details>
-    <label>Website<input id="e-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://"></label>
+    <label>Website
+      <span class="field"><input id="e-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://"><button type="button" class="icon sm" id="e-open" title="Open website" aria-label="Open website" disabled><svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button></span>
+    </label>
     <label>Notes<textarea id="e-notes" rows="3"></textarea></label>
     <label class="check"><input type="checkbox" id="e-fav"> Favorite</label>
     <p class="hint" id="e-meta"></p>
