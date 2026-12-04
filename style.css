@@ -99,3 +99,8 @@ dialog .card{max-height:calc(100dvh - 32px);overflow:auto}
 .keys li.grp .acts{display:flex;gap:2px;margin-left:auto}
 .keys li.grp .btn{padding:6px 9px;min-height:36px;font-size:.88rem}
 .icon:disabled{opacity:.4;cursor:not-allowed}
+a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
+.meta a.site{display:inline-block;max-width:100%;color:var(--pri);font-size:.86rem;font-weight:600;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top;padding:2px 0}
+.meta a.site::after{content:" ↗"}
+.meta a.site:hover{text-decoration:underline}
+.meta span:empty{display:none}

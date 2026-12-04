@@ -225,6 +225,12 @@ function safeUrl(u) {
     const okHost = x.hostname.includes('.') || x.hostname === 'localhost';
     return okProto && okHost ? x.href : null; } catch { return null; }
 }
+/** A real link (most reliable way to open a site, including from an installed app on a phone). */
+function siteLink(href, cls, content, label) {
+  return el('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', title: label || href, 'aria-label': label || null,
+    onclick: e => e.stopPropagation(), onkeydown: e => e.stopPropagation() }, content);
+}
+const siteName = href => { try { const u = new URL(href); return u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : ''); } catch { return href; } };
 function openSite(u) {
   const h = safeUrl(u);
   if (!h) return toast('That is not a valid web address');
@@ -446,13 +452,15 @@ function renderList() {
   const extSvg = () => svgEl('<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
   const row = (i, showGroup) => {
+    const site = safeUrl(i.url);
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
     return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
-        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || i.url || '')),
-      safeUrl(i.url) ? copyBtn('Open website', () => openSite(i.url), extSvg) : null,
+        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || (site ? '' : i.url || '')),
+        site ? siteLink(site, 'site', siteName(site)) : null),
+      site ? siteLink(site, 'icon sm', extSvg(), 'Open website') : null,
       i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
       i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
   };
@@ -569,9 +577,13 @@ $('#e-pass').addEventListener('input', e => meter($('#e-meter'), null, e.target.
 $('#e-eye').addEventListener('click', () => { const p = $('#e-pass'); p.type = p.type === 'password' ? 'text' : 'password'; });
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copy($('#' + b.dataset.copy).value, b.dataset.copy === 'e-pass' ? 'Password copied' : 'Username copied')));
 $('#e-cancel').addEventListener('click', () => $('#edit').close());
-const syncOpenBtn = () => { $('#e-open').disabled = !safeUrl($('#e-url').value); };
+const syncOpenBtn = () => {
+  const a = $('#e-open'), h = safeUrl($('#e-url').value);
+  if (h) { a.href = h; a.classList.remove('off'); a.removeAttribute('aria-disabled'); }
+  else { a.removeAttribute('href'); a.classList.add('off'); a.setAttribute('aria-disabled', 'true'); }
+};
 $('#e-url').addEventListener('input', syncOpenBtn);
-$('#e-open').addEventListener('click', () => openSite($('#e-url').value));
+$('#e-open').addEventListener('click', e => { if (!$('#e-open').href) { e.preventDefault(); toast('Enter a website address first'); } });
 
 function fillGroupSelect(value) {
   const sel = $('#e-group');
