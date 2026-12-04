@@ -226,11 +226,23 @@ function safeUrl(u) {
     return okProto && okHost ? x.href : null; } catch { return null; }
 }
 /** A real link (most reliable way to open a site, including from an installed app on a phone). */
+/** Website links for a list row: the first two, then "+N more" which reveals the rest. */
+function siteLinks(sites) {
+  const box = el('div', { class: 'sites' }, sites.slice(0, 2).map(h => siteLink(h, 'site', siteName(h))));
+  if (sites.length > 2) {
+    const more = el('button', { class: 'more', type: 'button', onclick: e => { e.stopPropagation(); more.replaceWith(...sites.slice(2).map(h => siteLink(h, 'site', siteName(h)))); } }, `+${sites.length - 2} more`);
+    box.append(more);
+  }
+  return box;
+}
 function siteLink(href, cls, content, label) {
   return el('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', title: label || href, 'aria-label': label || null,
     onclick: e => e.stopPropagation(), onkeydown: e => e.stopPropagation() }, content);
 }
 const siteName = href => { try { const u = new URL(href); return u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : ''); } catch { return href; } };
+/** All websites of an entry (newer entries keep a list in `urls`; `url` is always the first one). */
+const itemUrls = i => (Array.isArray(i.urls) && i.urls.length ? i.urls : i.url ? [i.url] : []);
+const normUrl = u => { u = String(u || '').trim(); const h = safeUrl(u); return h && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? h : u; };
 function openSite(u) {
   const h = safeUrl(u);
   if (!h) return toast('That is not a valid web address');
@@ -444,7 +456,7 @@ function renderList() {
   const f = S.filter, fg = f.startsWith('g:') ? f.slice(2) : null;
   const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
   const items = live()
-    .filter(i => q ? [i.title, i.user, i.url, i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
+    .filter(i => q ? [i.title, i.user, ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
       : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : (parentOf(fg) ? sameGroup(i.group, fg) : isUnder(i.group, fg)))
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
@@ -452,14 +464,14 @@ function renderList() {
   const extSvg = () => svgEl('<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
   const row = (i, showGroup) => {
-    const site = safeUrl(i.url);
+    const sites = itemUrls(i).map(safeUrl).filter(Boolean), site = sites[0];
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
     return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
-        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || (site ? '' : i.url || '')),
-        site ? siteLink(site, 'site', siteName(site)) : null),
+        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || (site ? '' : itemUrls(i)[0] || '')),
+        sites.length ? siteLinks(sites) : null),
       site ? siteLink(site, 'icon sm', extSvg(), 'Open website') : null,
       i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
       i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
@@ -577,13 +589,31 @@ $('#e-pass').addEventListener('input', e => meter($('#e-meter'), null, e.target.
 $('#e-eye').addEventListener('click', () => { const p = $('#e-pass'); p.type = p.type === 'password' ? 'text' : 'password'; });
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copy($('#' + b.dataset.copy).value, b.dataset.copy === 'e-pass' ? 'Password copied' : 'Username copied')));
 $('#e-cancel').addEventListener('click', () => $('#edit').close());
-const syncOpenBtn = () => {
-  const a = $('#e-open'), h = safeUrl($('#e-url').value);
+const EXT_SVG = '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
+function syncOpen(inp, a) {
+  const h = safeUrl(inp.value);
   if (h) { a.href = h; a.classList.remove('off'); a.removeAttribute('aria-disabled'); }
   else { a.removeAttribute('href'); a.classList.add('off'); a.setAttribute('aria-disabled', 'true'); }
-};
-$('#e-url').addEventListener('input', syncOpenBtn);
-$('#e-open').addEventListener('click', e => { if (!$('#e-open').href) { e.preventDefault(); toast('Enter a website address first'); } });
+}
+/** One website row in the editor: address, open link, remove button. */
+function urlRow(value = '') {
+  const box = $('#e-urls'), first = !box.children.length;
+  const inp = el('input', { class: 'e-url', id: first ? 'e-url' : null, inputmode: 'url', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: first ? 'https://' : 'Another website, e.g. drive.google.com', value, 'aria-label': 'Website' });
+  const a = el('a', { class: 'icon sm off', id: first ? 'e-open' : null, target: '_blank', rel: 'noopener noreferrer', title: 'Open website', 'aria-label': 'Open website',
+    onclick: e => { if (!a.getAttribute('href')) { e.preventDefault(); toast('Enter a website address first'); } } }, svgEl(EXT_SVG));
+  const rm = el('button', { type: 'button', class: 'icon sm rm', title: 'Remove website', 'aria-label': 'Remove website', onclick: () => { row.remove(); fixUrlRows(); } }, svgEl('<path d="M6 6l12 12"/><path d="M18 6L6 18"/>'));
+  inp.addEventListener('input', () => syncOpen(inp, a));
+  const row = el('span', { class: 'field url-row' }, inp, a, rm);
+  box.append(row); syncOpen(inp, a); fixUrlRows();
+  return inp;
+}
+function fixUrlRows() {
+  const rows = [...$('#e-urls').children];
+  rows.forEach((r, n) => { r.querySelector('.rm').hidden = rows.length === 1; const i = r.querySelector('input'); i.id = n ? '' : 'e-url'; r.querySelector('a').id = n ? '' : 'e-open'; });
+  $('#e-urls-l').textContent = rows.length > 1 ? `Websites (${rows.length})` : 'Website';
+}
+const editorUrls = () => [...document.querySelectorAll('#e-urls .e-url')].map(i => normUrl(i.value)).filter(Boolean);
+$('#e-addurl').addEventListener('click', () => urlRow().focus());
 
 function fillGroupSelect(value) {
   const sel = $('#e-group');
@@ -609,7 +639,9 @@ function openEditor(item) {
   $('#e-title').value = item?.title || '';
   $('#e-user').value = item?.user || '';
   $('#e-pass').value = item?.pass || ''; $('#e-pass').type = 'password';
-  $('#e-url').value = item?.url || ''; syncOpenBtn();
+  $('#e-urls').replaceChildren();
+  const us = item ? itemUrls(item) : [];
+  (us.length ? us : ['']).forEach(u => urlRow(u));
   $('#e-notes').value = item?.notes || '';
   $('#e-fav').checked = !!item?.fav;
   fillGroupSelect(item ? item.group || '' : S.filter.startsWith('g:') ? S.filter.slice(2) : '');
@@ -624,7 +656,7 @@ function openEditor(item) {
 $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   const now = Date.now();
-  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: (u => safeUrl(u) && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? safeUrl(u) : u)($('#e-url').value.trim()), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
+  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), pass: $('#e-pass').value, url: editorUrls()[0] || '', urls: editorUrls(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
   const it = S.editing;
   if (it) {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
@@ -873,7 +905,7 @@ function updateBackupUI() {
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['name', 'url', 'username', 'password', 'note', 'folder'], ...live().map(i => [i.title, i.url, i.user, i.pass, i.notes, i.group || ''])];
+  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls'], ...live().map(i => [i.title, itemUrls(i)[0] || '', i.user, i.pass, i.notes, i.group || '', itemUrls(i).slice(1).join(' ')])];
   download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 });
 $('#st-erase').addEventListener('click', async () => {
@@ -976,14 +1008,16 @@ async function importCSV(text) {
   if (rows.length < 2) return toast('CSV has no rows');
   const h = rows[0].map(x => x.trim().toLowerCase());
   const col = (...names) => { for (const n of names) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
-  const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), notes: col('note', 'notes', 'extra', 'comments'), group: col('folder', 'grouping', 'group', 'category') };
+  const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), more: col('other_urls'), notes: col('note', 'notes', 'extra', 'comments'), group: col('folder', 'grouping', 'group', 'category') };
   if (c.pass < 0) return toast('CSV needs a “password” column', 4000);
   const now = Date.now(), seen = new Set(live().map(i => `${i.title}|${i.user}|${i.pass}`));
   let n = 0;
   for (const r of rows.slice(1)) {
     const g = k => (c[k] >= 0 ? (r[c[k]] || '').trim() : '');
-    const it = { id: b64u(rnd(12)), title: g('title') || g('url').replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), group: g('group').split(/[\\/]/).map(cleanGroupName).filter(Boolean).slice(0, 2).join('/'), fav: false, created: now, updated: now };
+    const it = { id: b64u(rnd(12)), title: g('title') || g('url').split(/[\s,]+/)[0].replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), group: g('group').split(/[\\/]/).map(cleanGroupName).filter(Boolean).slice(0, 2).join('/'), fav: false, created: now, updated: now };
     for (const gp of [parentOf(it.group), it.group]) if (gp && !hasGroup(gp)) { S.groups.push(gp); S.gupd = now; }
+    const us = [...g('url').split(/[\s,]+/), ...g('more').split(/[\s,]+/)].map(normUrl).filter(Boolean);
+    if (us.length) { it.url = us[0]; it.urls = us; }
     const sig = `${it.title}|${it.user}|${it.pass}`;
     if (seen.has(sig)) continue;
     seen.add(sig); S.items.push(it); n++;

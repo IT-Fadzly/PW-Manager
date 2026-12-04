@@ -196,9 +196,10 @@
         <div class="row"><button type="button" class="btn ghost" id="g-new">Regenerate</button><button type="button" class="btn" id="g-use">Use this password</button></div>
       </div>
     </details>
-    <label>Website
-      <span class="field"><input id="e-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://"><a class="icon sm off" id="e-open" target="_blank" rel="noopener noreferrer" title="Open website" aria-label="Open website"><svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></span>
-    </label>
+    <div class="lbl" id="e-urls-l">Website</div>
+    <div id="e-urls" class="urls"></div>
+    <button type="button" class="link addurl" id="e-addurl">＋ Add another website</button>
+    <p class="hint">Same login on several sites (e.g. Gmail, Drive, YouTube)? Add them all to this one entry.</p>
     <label>Notes<textarea id="e-notes" rows="3"></textarea></label>
     <label class="check"><input type="checkbox" id="e-fav"> Favorite</label>
     <p class="hint" id="e-meta"></p>

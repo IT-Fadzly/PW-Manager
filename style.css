@@ -104,3 +104,9 @@ a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
 .meta a.site::after{content:" ↗"}
 .meta a.site:hover{text-decoration:underline}
 .meta span:empty{display:none}
+.lbl{font-size:.9rem;font-weight:600;margin:12px 0 0}
+.urls{display:grid;gap:6px;margin-top:6px}
+.addurl{padding:6px 0;font-weight:600;font-size:.9rem}
+.icon.rm{color:var(--muted)}
+.meta .sites{display:flex;flex-wrap:wrap;column-gap:12px;align-items:center}
+.meta .sites .more{background:none;border:0;padding:2px 0;font:inherit;font-size:.82rem;font-weight:700;color:var(--muted);cursor:pointer}
