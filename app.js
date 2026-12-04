@@ -257,6 +257,7 @@ function siteLink(href, cls, content, label) {
 const siteName = href => { try { const u = new URL(href); return u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : ''); } catch { return href; } };
 /** All logins (IDs) of an entry. The first uses the main password; others may have their own (empty = main). */
 const itemLogins = i => (Array.isArray(i.logins) && i.logins.length ? i.logins : [{ user: i.user || '', pass: '' }]);
+const itemIp = i => i.ip || (Array.isArray(i.logins) && i.logins[0]?.ip) || '';
 const loginPass = (i, l) => l.pass || i.pass || '';
 /** All websites of an entry (newer entries keep a list in `urls`; `url` is always the first one). */
 const itemUrls = i => (Array.isArray(i.urls) && i.urls.length ? i.urls : i.url ? [i.url] : []);
@@ -474,7 +475,7 @@ function renderList() {
   const f = S.filter, fg = f.startsWith('g:') ? f.slice(2) : null;
   const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
   const items = live()
-    .filter(i => q ? [i.title, ...itemLogins(i).flatMap(l => [l.user, l.label, l.ip]), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
+    .filter(i => q ? [i.title, itemIp(i), ...itemLogins(i).flatMap(l => [l.user, l.label, l.ip]), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
       : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : (parentOf(fg) ? sameGroup(i.group, fg) : isUnder(i.group, fg)))
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
@@ -482,10 +483,11 @@ function renderList() {
   const extSvg = () => svgEl('<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
   const row = (i, showGroup) => {
-    const sites = itemUrls(i).map(safeUrl).filter(Boolean), site = sites[0], logins = itemLogins(i).filter(l => l.user || l.pass || l.ip);
+    const sites = itemUrls(i).map(safeUrl).filter(Boolean), site = sites[0], logins = itemLogins(i).filter((l, n) => l.user || l.pass || (n > 0 && l.ip));
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
-    const listIds = logins.length > 1 || logins.some(l => l.ip);
+    const listIds = logins.length > 1 || logins.slice(1).some(l => l.ip);
+    const ip = itemIp(i);
     const xs = (label, fn, content) => el('button', { class: 'icon xs', type: 'button', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, content);
     // Several IDs (or an IP): list every ID right in the row, each with its own copy buttons
     const collapsed = logins.length > 2 && !S.openIds.has(i.id);
@@ -495,14 +497,15 @@ function renderList() {
     const idList = listIds ? el('div', { class: 'idlist' }, (collapsed ? logins.slice(0, 1) : logins).map(l => el('div', { class: 'idline' },
       el('div', { class: 'idtxt' },
         el('span', {}, l.label ? el('b', {}, l.label + ': ') : null, l.user || '(no ID)'),
-        l.ip ? el('small', {}, 'IP ' + l.ip) : null),
+        l.ip && l !== logins[0] ? el('small', {}, 'IP ' + l.ip) : null),
       el('span', { class: 'idbtns' },
         l.user ? xs(`Copy ${l.label || 'ID'}`, () => copy(l.user, `${l.label || 'ID'} copied`), userSvg()) : null,
         loginPass(i, l) ? xs(`Copy ${l.label ? l.label + ' ' : ''}password`, () => copy(loginPass(i, l), 'Password copied'), keySvg()) : null,
-        l.ip ? xs('Copy IP address', () => copy(l.ip, 'IP address copied'), 'IP') : null))), toggle) : null;
+        l.ip && l !== logins[0] ? xs('Copy IP address', () => copy(l.ip, 'IP address copied'), 'IP') : null))), toggle) : null;
     return el('li', { class: 'item' + (listIds ? ' multi' : ''), tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
+        ip ? el('div', { class: 'ipline' }, el('code', {}, 'IP ' + ip), xs('Copy IP address', () => copy(ip, 'IP address copied'), 'IP')) : null,
         el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, listIds ? '' : (logins[0]?.label && i.user ? `${logins[0].label}: ${i.user}` : i.user) || (site ? '' : itemUrls(i)[0] || '')),
         idList,
         sites.length ? siteLinks(sites) : null),
@@ -679,7 +682,7 @@ function fillIdNames() {
   const names = [...new Set([...used, ...ID_NAMES])];
   $('#id-names').replaceChildren(...names.map(n => el('option', { value: n })));
 }
-const editorLogins = () => [{ label: $('#e-ulabel').value.trim(), user: $('#e-user').value.trim(), pass: '', ip: $('#e-ip').value.trim() },
+const editorLogins = () => [{ label: $('#e-ulabel').value.trim(), user: $('#e-user').value.trim(), pass: '' },
   ...[...document.querySelectorAll('#e-logins .login-row')].map(r => ({ label: r.querySelector('.l-label').value.trim(), user: r.querySelector('.l-user').value.trim(), pass: r.querySelector('.l-pass').value, ip: r.querySelector('.l-ip').value.trim() }))
     .filter(l => l.user || l.pass || l.ip)];
 function showMainIp(on) { $('#e-ip-w').hidden = !on; $('#e-addip').hidden = on; }
@@ -714,7 +717,7 @@ function openEditor(item) {
   const ls = item ? itemLogins(item) : [];
   $('#e-user').value = ls[0]?.user || '';
   $('#e-ulabel').value = ls[0]?.label || ''; fillIdNames();
-  $('#e-ip').value = ls[0]?.ip || ''; showMainIp(!!ls[0]?.ip);
+  $('#e-ip').value = item ? itemIp(item) : ''; showMainIp(!!$('#e-ip').value);
   $('#e-logins').replaceChildren(); ls.slice(1).forEach(l => loginRow(l)); fixLoginRows();
   $('#e-pass').value = item?.pass || ''; $('#e-pass').type = 'password';
   $('#e-urls').replaceChildren();
@@ -734,7 +737,7 @@ function openEditor(item) {
 $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   const now = Date.now();
-  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), logins: editorLogins(), pass: $('#e-pass').value, url: editorUrls()[0] || '', urls: editorUrls(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
+  const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), logins: editorLogins(), ip: $('#e-ip').value.trim(), pass: $('#e-pass').value, url: editorUrls()[0] || '', urls: editorUrls(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
   const it = S.editing;
   if (it) {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
@@ -984,7 +987,7 @@ function updateBackupUI() {
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls', 'ip'], ...live().flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [l.label ? `${i.title} (${l.label})` : i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' '), l.ip || '']))];
+  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls', 'ip'], ...live().flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [l.label ? `${i.title} (${l.label})` : i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' '), l.ip || itemIp(i)]))];
   download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 });
 $('#st-erase').addEventListener('click', async () => {

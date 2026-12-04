@@ -130,3 +130,6 @@ a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
 .meta .idlist,.meta .idline{min-width:0}
 .meta .idtxt span{white-space:normal;overflow-wrap:anywhere}
 .idmore{justify-self:start;background:none;border:0;padding:4px 0 0;font:inherit;font-size:.84rem;font-weight:700;color:var(--pri);cursor:pointer}
+.meta .ipline{display:flex;align-items:center;gap:8px;margin:2px 0 4px}
+.ipline code{font:600 .86rem/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted)}
+.ipline .icon.xs{width:28px;height:26px}
