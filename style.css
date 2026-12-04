@@ -129,3 +129,4 @@ a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
 .meta .idtxt span{display:block}
 .meta .idlist,.meta .idline{min-width:0}
 .meta .idtxt span{white-space:normal;overflow-wrap:anywhere}
+.idmore{justify-self:start;background:none;border:0;padding:4px 0 0;font:inherit;font-size:.84rem;font-weight:700;color:var(--pri);cursor:pointer}

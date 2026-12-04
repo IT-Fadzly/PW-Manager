@@ -25,7 +25,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const STORE = 'keyvault.v1', PREFS = 'keyvault.prefs';
 const PBKDF2_ITER = 600000, REC_ITER = 210000;
 const DEFAULT_GROUPS = ['Personal', 'Office'];
-const S = { vault: null, dek: null, key: null, items: [], groups: [], gupd: 0, filter: '', idle: null, hiddenAt: 0, editing: null };
+const S = { vault: null, dek: null, key: null, items: [], groups: [], gupd: 0, filter: '', openIds: new Set(), idle: null, hiddenAt: 0, editing: null };
 let prefs = { autolock: 5 };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS) || '{}')); } catch {}
 const savePrefs = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} };
@@ -488,14 +488,18 @@ function renderList() {
     const listIds = logins.length > 1 || logins.some(l => l.ip);
     const xs = (label, fn, content) => el('button', { class: 'icon xs', type: 'button', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, content);
     // Several IDs (or an IP): list every ID right in the row, each with its own copy buttons
-    const idList = listIds ? el('div', { class: 'idlist' }, logins.map(l => el('div', { class: 'idline' },
+    const collapsed = logins.length > 2 && !S.openIds.has(i.id);
+    const toggle = logins.length > 2 ? el('button', { class: 'idmore', type: 'button', 'aria-expanded': String(!collapsed),
+      onclick: e => { e.stopPropagation(); S.openIds.has(i.id) ? S.openIds.delete(i.id) : S.openIds.add(i.id); renderList(); } },
+      collapsed ? `▾ Show all ${logins.length} IDs` : '▴ Show less') : null;
+    const idList = listIds ? el('div', { class: 'idlist' }, (collapsed ? logins.slice(0, 1) : logins).map(l => el('div', { class: 'idline' },
       el('div', { class: 'idtxt' },
         el('span', {}, l.label ? el('b', {}, l.label + ': ') : null, l.user || '(no ID)'),
         l.ip ? el('small', {}, 'IP ' + l.ip) : null),
       el('span', { class: 'idbtns' },
         l.user ? xs(`Copy ${l.label || 'ID'}`, () => copy(l.user, `${l.label || 'ID'} copied`), userSvg()) : null,
         loginPass(i, l) ? xs(`Copy ${l.label ? l.label + ' ' : ''}password`, () => copy(loginPass(i, l), 'Password copied'), keySvg()) : null,
-        l.ip ? xs('Copy IP address', () => copy(l.ip, 'IP address copied'), 'IP') : null)))) : null;
+        l.ip ? xs('Copy IP address', () => copy(l.ip, 'IP address copied'), 'IP') : null))), toggle) : null;
     return el('li', { class: 'item' + (listIds ? ' multi' : ''), tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
