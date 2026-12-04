@@ -87,3 +87,14 @@ dialog .card{max-height:calc(100dvh - 32px);overflow:auto}
 .section:first-child{padding-top:0}
 .gtag{font-style:normal;font-size:.75rem;font-weight:700;color:var(--pri);background:color-mix(in srgb,var(--pri) 12%,transparent);border-radius:6px;padding:1px 6px;margin-right:6px}
 .keys li .dot{margin-right:2px}
+.subchips{margin-top:-4px}
+.chip.sm{font-size:.84rem;padding:5px 11px;font-weight:600}
+.subchips .chip.on{background:color-mix(in srgb,var(--pri) 16%,var(--card));color:var(--pri);border-color:var(--pri)}
+.subchips .chip.on .n{background:color-mix(in srgb,var(--pri) 18%,transparent);color:var(--pri)}
+.section.sub{padding-left:14px;text-transform:none;letter-spacing:0;font-size:.85rem}
+.keys li.sub{margin-left:22px}
+.keys li .btn{padding:6px 10px;min-height:38px}
+.keys li.grp{flex-wrap:wrap;row-gap:2px}
+.keys li.grp>div{min-width:110px}
+.keys li.grp .acts{display:flex;gap:2px;margin-left:auto}
+.keys li.grp .btn{padding:6px 9px;min-height:36px;font-size:.88rem}

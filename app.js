@@ -368,38 +368,64 @@ function enterVault() {
   if (autoHandle) autoPerm(false).then(ok => { if (ok) { autoState = autoState || 'ok'; if ((S.vault.updated || 0) > (prefs.backedUpVer || 0)) scheduleAuto(JSON.stringify(S.vault), S.vault.updated, 0); } else autoState = 'needs-permission'; updateBackupUI(); });
 }
 function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
-const hasGroup = name => S.groups.some(g => g.toLowerCase() === String(name).toLowerCase());
-/** All groups in display order: the saved list, then any group names found only on entries. */
-function allGroups() {
-  const out = [...S.groups];
-  for (const i of live()) if (i.group && !out.some(g => g.toLowerCase() === i.group.toLowerCase())) out.push(i.group);
-  return out;
-}
+/* ---------------- groups & subgroups ----------------
+ * A group is a path: "Personal" or "Personal/Gmail" (two levels max). Entries store the full path.
+ */
 const sameGroup = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
+const hasGroup = name => S.groups.some(g => sameGroup(g, name));
+const parentOf = path => (path || '').includes('/') ? path.slice(0, path.indexOf('/')) : null;
+const leafOf = path => (path || '').split('/').pop();
+const labelOf = path => (path || '').replace('/', ' › ');
+const isUnder = (path, top) => sameGroup(path, top) || (path || '').toLowerCase().startsWith(top.toLowerCase() + '/');
+/** All groups (tops followed by their subgroups) in display order: the saved list, then any found only on entries. */
+function allGroups() {
+  const raw = [];
+  const add = g => { if (g && !raw.some(x => sameGroup(x, g))) raw.push(g); };
+  S.groups.forEach(add);   // de-duplicates
+  for (const i of live()) { add(parentOf(i.group)); add(i.group); }
+  for (const g of [...raw]) add(parentOf(g));
+  const tops = raw.filter(g => !parentOf(g));
+  return tops.flatMap(t => [t, ...raw.filter(g => sameGroup(parentOf(g), t))]);
+}
+const topGroups = () => allGroups().filter(g => !parentOf(g));
+const subGroups = top => allGroups().filter(g => sameGroup(parentOf(g), top));
+function groupDot(g) { const d = el('i', { class: 'dot' }); d.style.background = `hsl(${hue(parentOf(g) || g)} 60% 50%)`; return d; }
 function renderChips() {
   const items = live(), count = f => items.filter(f).length;
-  const chip = (key, label, n) => el('button', { class: 'chip' + (S.filter === key ? ' on' : ''), type: 'button', onclick: () => { S.filter = key; renderList(); } },
+  const chip = (key, label, n, cls = '') => el('button', { class: 'chip ' + cls + (S.filter === key ? ' on' : ''), type: 'button', onclick: () => { S.filter = key; renderList(); } },
     label, n != null ? el('span', { class: 'n' }, String(n)) : null);
+  const f = S.filter.startsWith('g:') ? S.filter.slice(2) : null;
+  const activeTop = f ? (parentOf(f) || f) : null;
   const kids = [chip('', 'All', items.length)];
   if (items.some(i => i.fav)) kids.push(chip('★', '★ Favorites', count(i => i.fav)));
-  for (const g of allGroups()) {
-    const c = chip('g:' + g, g, count(i => sameGroup(i.group, g)));
-    c.prepend(el('i', { class: 'dot' })); c.firstChild.style.background = `hsl(${hue(g)} 60% 50%)`;
-    kids.push(c);
+  for (const t of topGroups()) {
+    const c = chip('g:' + t, t, count(i => isUnder(i.group, t)));
+    if (activeTop && sameGroup(t, activeTop)) c.classList.add('on');
+    c.prepend(groupDot(t)); kids.push(c);
   }
   if (items.some(i => !i.group) && allGroups().length) kids.push(chip('∅', 'No group', count(i => !i.group)));
   kids.push(el('button', { class: 'chip add', type: 'button', title: 'Manage groups', 'aria-label': 'Manage groups', onclick: manageGroups }, '＋ Groups'));
   $('#chips').replaceChildren(...kids);
-  if (S.filter.startsWith('g:') && !allGroups().some(g => sameGroup(g, S.filter.slice(2)))) S.filter = '';
+  // second row: subgroups of the selected group
+  const sub = $('#subchips');
+  if (activeTop) {
+    const subs = subGroups(activeTop);
+    const row = [chip('g:' + activeTop, 'All ' + activeTop, count(i => isUnder(i.group, activeTop)), 'sm')];
+    for (const g of subs) row.push(chip('g:' + g, leafOf(g), count(i => sameGroup(i.group, g)), 'sm'));
+    row.push(el('button', { class: 'chip sm add', type: 'button', onclick: async () => { const n = await newGroup(activeTop); if (n) { S.filter = 'g:' + n; } renderList(); } }, '＋ Subgroup'));
+    sub.replaceChildren(...row); sub.hidden = false;
+  } else { sub.hidden = true; sub.replaceChildren(); }
+  for (const c of document.querySelectorAll('.chips .chip.on')) c.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (f && !allGroups().some(g => sameGroup(g, f))) { S.filter = ''; return renderChips(); }
 }
 function renderList() {
   renderChips();
   const q = $('#q').value.trim().toLowerCase();
-  const f = S.filter;
+  const f = S.filter, fg = f.startsWith('g:') ? f.slice(2) : null;
   const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
   const items = live()
     .filter(i => q ? [i.title, i.user, i.url, i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
-      : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : sameGroup(i.group, f.slice(2)))
+      : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : (parentOf(fg) ? sameGroup(i.group, fg) : isUnder(i.group, fg)))
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
   const userSvg = () => svgEl('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>');
@@ -407,55 +433,67 @@ function renderList() {
   const row = (i, showGroup) => {
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
-    const sub = [i.user || i.url || ''];
     return el('li', { class: 'item', tabindex: 0, onclick: () => openEditor(i), onkeydown: e => e.key === 'Enter' && openEditor(i) },
       av,
       el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.fav ? el('span', { class: 'star' }, '★') : null),
-        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, i.group) : null, sub[0])),
+        el('span', {}, showGroup && i.group ? el('em', { class: 'gtag' }, labelOf(i.group)) : null, i.user || i.url || '')),
       i.user ? copyBtn('Copy username', () => copy(i.user, 'Username copied'), userSvg) : null,
       i.pass ? copyBtn('Copy password', () => copy(i.pass, 'Password copied'), keySvg) : null);
   };
-  let rows;
-  if (!q && !f && items.some(i => i.group)) { // "All": sections per group
-    rows = [];
-    for (const g of [...allGroups(), '']) {
+  const sections = (paths, label) => {
+    const out = [];
+    for (const g of paths) {
       const its = items.filter(i => g ? sameGroup(i.group, g) : !i.group);
       if (!its.length) continue;
-      rows.push(el('li', { class: 'section' }, g || 'No group', el('span', {}, String(its.length))));
-      rows.push(...its.map(i => row(i, false)));
+      out.push(el('li', { class: 'section' + (parentOf(g) ? ' sub' : '') }, label(g), el('span', {}, String(its.length))));
+      out.push(...its.map(i => row(i, false)));
     }
-  } else rows = items.map(i => row(i, !!q));
+    return out;
+  };
+  let rows;
+  if (!q && !f && items.some(i => i.group)) rows = sections([...allGroups(), ''], g => g ? labelOf(g) : 'No group');      // "All"
+  else if (!q && fg && !parentOf(fg) && subGroups(fg).length) rows = sections([fg, ...subGroups(fg)], g => parentOf(g) ? leafOf(g) : `${g} (general)`); // a group with subgroups
+  else rows = items.map(i => row(i, !!q));
   $('#list').replaceChildren(...rows);
   const e = $('#empty');
   e.hidden = items.length > 0;
-  e.textContent = !live().length ? 'No entries yet. Tap + to add one.' : q ? 'No matches.' : 'No entries in this group yet. Tap + to add one.';
+  e.textContent = !live().length ? 'No entries yet. Tap + to add one.' : q ? 'No matches.' : 'Nothing here yet. Tap + to add an entry.';
 }
-function cleanGroupName(n) { return String(n || '').trim().replace(/\s+/g, ' ').slice(0, 30); }
-/** Prompt for a new group name; returns the name or null. */
-async function newGroup() {
-  const r = await ask('New group', [{ name: 'n', label: 'Group name', placeholder: 'e.g. Banking, Shopping, Family', required: true }], { ok: 'Create' });
+function cleanGroupName(n) { return String(n || '').replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' ').slice(0, 30); }
+/** Prompt for a new group (optionally inside `parent`); returns its path or null. */
+async function newGroup(parent = null) {
+  const tops = topGroups();
+  const fields = [{ name: 'n', label: parent ? `Subgroup name (inside ${parent})` : 'Group name', placeholder: parent ? 'e.g. Gmail, Social media, Bank, Streaming' : 'e.g. Banking, Shopping, Family', required: true }];
+  if (!parent && tops.length) fields.push({ name: 'p', label: 'Put it inside', type: 'select', options: [{ value: '', label: 'Nothing (main group)' }, ...tops.map(t => ({ value: t, label: t }))] });
+  const r = await ask(parent ? 'New subgroup' : 'New group', fields, { ok: 'Create' });
   const n = cleanGroupName(r?.n);
   if (!n) return null;
-  if (hasGroup(n) || allGroups().some(g => sameGroup(g, n))) { toast('That group already exists'); return allGroups().find(g => sameGroup(g, n)); }
-  S.groups.push(n); S.gupd = Date.now();
+  const par = parent || r.p || '';
+  const path = par ? `${par}/${n}` : n;
+  const existing = allGroups().find(g => sameGroup(g, path));
+  if (existing) { toast('That group already exists'); return existing; }
+  if (par && !hasGroup(par)) S.groups.push(par);
+  S.groups.push(path); S.gupd = Date.now();
   await persist();
-  return n;
+  return path;
 }
 async function manageGroups() {
   const d = $('#dlg');
   const render = () => {
-    const counts = g => live().filter(i => sameGroup(i.group, g)).length;
+    const counts = g => live().filter(i => isUnder(i.group, g)).length;
+    const entries = n => `${n} entr${n === 1 ? 'y' : 'ies'}`;
     const list = el('ul', { class: 'keys' }, allGroups().map(g => {
-      const dot = el('i', { class: 'dot' }); dot.style.background = `hsl(${hue(g)} 60% 50%)`;
-      return el('li', {}, dot, el('div', {}, el('b', {}, g), el('small', {}, `${counts(g)} entr${counts(g) === 1 ? 'y' : 'ies'}`)),
+      const sub = !!parentOf(g);
+      return el('li', { class: 'grp' + (sub ? ' sub' : '') }, groupDot(g), el('div', {}, el('b', {}, leafOf(g)), el('small', {}, entries(counts(g)))), el('span', { class: 'acts' },
+        sub ? null : el('button', { class: 'btn ghost', type: 'button', title: 'Add subgroup', onclick: async () => { d.close(); await newGroup(g); render(); } }, '＋ Sub'),
         el('button', { class: 'btn ghost', type: 'button', onclick: () => renameGroup(g).then(render) }, 'Rename'),
-        el('button', { class: 'btn danger ghost', type: 'button', onclick: () => deleteGroup(g).then(render) }, 'Delete'));
+        el('button', { class: 'btn danger ghost', type: 'button', onclick: () => deleteGroup(g).then(render) }, 'Delete')));
     }));
     if (!allGroups().length) list.append(el('li', { class: 'muted' }, 'No groups yet.'));
     const card = el('div', { class: 'card' }, el('h2', {}, 'Groups'),
-      el('p', { class: 'muted' }, 'Organize entries into groups such as Personal, Office, Banking or Family. Groups are encrypted and sync with your vault.'),
+      el('p', { class: 'muted' }, 'Organize entries into groups, and groups into subgroups. For example, Personal can hold Gmail, Social media, Bank and Streaming. Groups are encrypted and sync with your vault.'),
       list,
-      el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: async () => { d.close(); await newGroup(); renderList(); manageGroups(); } }, '＋ New group'),
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: async () => { d.close(); await newGroup(); render(); } }, '＋ New group'),
         el('span', { class: 'grow' }), el('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Done')));
     d.onclose = () => renderList();
     d.replaceChildren(card);
@@ -463,29 +501,30 @@ async function manageGroups() {
   };
   async function renameGroup(g) {
     d.close();
-    const r = await ask('Rename group', [{ name: 'n', label: 'New name', value: g, required: true }], { ok: 'Rename' });
+    const r = await ask(parentOf(g) ? 'Rename subgroup' : 'Rename group', [{ name: 'n', label: 'New name', value: leafOf(g), required: true }], { ok: 'Rename' });
     const n = cleanGroupName(r?.n);
-    if (n && n !== g) {
-      if (!sameGroup(n, g) && allGroups().some(x => sameGroup(x, n))) toast('A group with that name already exists');
-      else {
-        const now = Date.now();
-        for (const i of live()) if (sameGroup(i.group, g)) { i.group = n; i.updated = now; }
-        const idx = S.groups.findIndex(x => sameGroup(x, g));
-        if (idx >= 0) S.groups[idx] = n; else S.groups.push(n);
-        S.gupd = now; if (S.filter === 'g:' + g) S.filter = 'g:' + n;
-        await persist(); toast('Group renamed');
-      }
-    }
+    if (!n || n === leafOf(g)) return;
+    const np = parentOf(g) ? `${parentOf(g)}/${n}` : n;
+    if (!sameGroup(np, g) && allGroups().some(x => sameGroup(x, np))) return toast('A group with that name already exists');
+    const now = Date.now();
+    const re = p => sameGroup(p, g) ? np : isUnder(p, g) ? np + p.slice(g.length) : p;   // also moves its subgroups
+    const list = allGroups().map(re);
+    for (const i of live()) if (i.group && isUnder(i.group, g)) { i.group = re(i.group); i.updated = now; }
+    S.groups = list; S.gupd = now;
+    if (S.filter.startsWith('g:')) S.filter = 'g:' + re(S.filter.slice(2));
+    await persist(); toast('Renamed');
   }
   async function deleteGroup(g) {
     d.close();
-    const n = live().filter(i => sameGroup(i.group, g)).length;
-    if (!(await confirmBox(`Delete “${g}”?`, n ? `Its ${n} entr${n === 1 ? 'y' : 'ies'} will NOT be deleted. They'll move to “No group”.` : 'This group is empty.', 'Delete group'))) return;
+    const par = parentOf(g), n = live().filter(i => isUnder(i.group, g)).length, subs = par ? 0 : subGroups(g).length;
+    const dest = par ? `“${par}”` : '“No group”';
+    const text = (subs ? `Its ${subs} subgroup${subs === 1 ? '' : 's'} will be removed too. ` : '') + (n ? (n === 1 ? `The entry inside will NOT be deleted. It'll move to ${dest}.` : `The ${n} entries inside will NOT be deleted. They'll move to ${dest}.`) : 'It has no entries.');
+    if (!(await confirmBox(`Delete “${labelOf(g)}”?`, text, 'Delete'))) return;
     const now = Date.now();
-    for (const i of live()) if (sameGroup(i.group, g)) { i.group = ''; i.updated = now; }
-    S.groups = S.groups.filter(x => !sameGroup(x, g)); S.gupd = now;
-    if (S.filter === 'g:' + g) S.filter = '';
-    await persist(); toast('Group deleted');
+    for (const i of live()) if (isUnder(i.group, g)) { i.group = par || ''; i.updated = now; }
+    S.groups = allGroups().filter(x => !isUnder(x, g)); S.gupd = now;
+    if (S.filter.startsWith('g:') && isUnder(S.filter.slice(2), g)) S.filter = par ? 'g:' + par : '';
+    await persist(); toast('Deleted');
   }
   render();
 }
@@ -519,15 +558,18 @@ function fillGroupSelect(value) {
   const sel = $('#e-group');
   const gs = allGroups();
   if (value && !gs.some(g => sameGroup(g, value))) gs.push(value);
-  sel.replaceChildren(el('option', { value: '' }, 'No group'), ...gs.map(g => el('option', { value: g }, g)), el('option', { value: '__new__' }, '＋ New group…'));
+  sel.replaceChildren(el('option', { value: '' }, 'No group'),
+    ...gs.map(g => el('option', { value: g }, parentOf(g) ? `   └ ${leafOf(g)}` : g)),
+    el('option', { value: '__new__' }, '＋ New group / subgroup…'));
   sel.value = gs.find(g => sameGroup(g, value)) || '';
   sel.dataset.prev = sel.value;
 }
 $('#e-group').addEventListener('change', async e => {
   const sel = e.target;
   if (sel.value !== '__new__') { sel.dataset.prev = sel.value; return; }
-  const n = await newGroup();
-  fillGroupSelect(n || sel.dataset.prev || '');
+  const prev = sel.dataset.prev || '';
+  const n = await newGroup(null);
+  fillGroupSelect(n || prev);
 });
 function openEditor(item) {
   S.editing = item;
@@ -909,8 +951,8 @@ async function importCSV(text) {
   let n = 0;
   for (const r of rows.slice(1)) {
     const g = k => (c[k] >= 0 ? (r[c[k]] || '').trim() : '');
-    const it = { id: b64u(rnd(12)), title: g('title') || g('url').replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), group: cleanGroupName(g('group').split(/[\\/]/).pop()), fav: false, created: now, updated: now };
-    if (it.group && !hasGroup(it.group)) { S.groups.push(it.group); S.gupd = now; }
+    const it = { id: b64u(rnd(12)), title: g('title') || g('url').replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), group: g('group').split(/[\\/]/).map(cleanGroupName).filter(Boolean).slice(0, 2).join('/'), fav: false, created: now, updated: now };
+    for (const gp of [parentOf(it.group), it.group]) if (gp && !hasGroup(gp)) { S.groups.push(gp); S.gupd = now; }
     const sig = `${it.title}|${it.user}|${it.pass}`;
     if (seen.has(sig)) continue;
     seen.add(sig); S.items.push(it); n++;
