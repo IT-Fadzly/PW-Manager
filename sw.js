@@ -1,7 +1,7 @@
 // Offline support. Network-first and bypassing the HTTP cache (so a new release is never mixed with
 // stale files), falling back to the cached copy when offline.
-const CACHE = 'keyvault-v12';
-const FILES = ['./', 'index.html', 'guard.js?v=12', 'config.js?v=12', 'app.js?v=12', 'style.css?v=12', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'keyvault-v13';
+const FILES = ['./', 'index.html', 'guard.js?v=13', 'config.js?v=13', 'app.js?v=13', 'style.css?v=13', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

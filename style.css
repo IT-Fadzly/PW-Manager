@@ -114,3 +114,18 @@ a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
 .login-row{display:grid;gap:6px;border:1px solid var(--line);border-radius:12px;padding:10px;background:color-mix(in srgb,var(--field) 50%,transparent)}
 .link.sm{font-size:.84rem;font-weight:600;padding:2px 0;justify-self:start}
 .idtag{font-style:normal;font-size:.75rem;font-weight:700;color:var(--muted);background:var(--field);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px}
+.idlist{display:grid;gap:4px;margin:6px 0 2px}
+.idline{display:flex;align-items:center;gap:8px;border-top:1px dashed var(--line);padding-top:4px}
+.idline:first-child{border-top:0;padding-top:0}
+.idtxt{flex:1;min-width:0}
+.meta .idtxt span{color:var(--fg);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta .idtxt span b{display:inline;font-weight:600;color:var(--muted)}
+.idtxt small{display:block;color:var(--muted);font-size:.78rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.idbtns{display:flex;gap:4px;flex:none}
+.icon.xs{width:32px;height:32px;border-radius:8px;font-size:.7rem;font-weight:800}
+.icon.xs svg{width:16px;height:16px}
+.item.multi{align-items:flex-start}.item.multi>.av{margin-top:2px}.item.multi>.icon{margin-top:2px}
+.meta .idbtns{display:flex;overflow:visible;white-space:normal;color:inherit;font-size:inherit}
+.meta .idtxt span{display:block}
+.meta .idlist,.meta .idline{min-width:0}
+.meta .idtxt span{white-space:normal;overflow-wrap:anywhere}

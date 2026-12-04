@@ -12,11 +12,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 <title>KeyVault</title>
-<script src="guard.js?v=12" defer></script>
-<script src="config.js?v=12" defer></script>
-<script src="app.js?v=12" defer></script>
+<script src="guard.js?v=13" defer></script>
+<script src="config.js?v=13" defer></script>
+<script src="app.js?v=13" defer></script>
 </head>
 <body>
 <main>
@@ -182,6 +182,10 @@
     <label>Username / email / ID
       <span class="field"><input id="e-user" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" data-copy="e-user" title="Copy" aria-label="Copy username or ID"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
     </label>
+    <div id="e-ip-w" hidden><label>IP address
+      <span class="field"><input id="e-ip" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. 10.10.1.200"><button type="button" class="icon sm" id="e-ip-copy" title="Copy IP address" aria-label="Copy IP address"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
+    </label></div>
+    <button type="button" class="link sm" id="e-addip">＋ IP address</button>
     <label>Password
       <span class="field"><input id="e-pass" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"><button type="button" class="icon sm" id="e-eye" title="Show / hide" aria-label="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="icon sm" data-copy="e-pass" title="Copy" aria-label="Copy password"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></span>
     </label>
