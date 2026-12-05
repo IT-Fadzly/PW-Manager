@@ -643,21 +643,13 @@ $('#q').addEventListener('input', renderList);
 $('#b-add').addEventListener('click', () => S.view === 'notes' ? openNote(null) : openEditor(null));
 
 /* ---------------- editor ---------------- */
-/* The editors close only through Save, Cancel or Delete. A tap outside, Esc or the phone's Back
- * gesture never throws away what was typed: the editor stays open with a reminder. */
-const formState = d => JSON.stringify([...d.querySelectorAll('input,select,textarea')].map(x => x.type === 'checkbox' ? x.checked : x.value));
-const markClean = d => { d.dataset.snap = formState(d); };
-const isDirty = d => d.open && formState(d) !== d.dataset.snap;
-function closeEditor(d) { if (d.open) { d.dataset.allow = '1'; d.close(); } }   // the close event fires later, and clears the flag
+/* Tapping the dimmed area around an editor closes it without saving (like Cancel). Esc / Back do the same. */
+const markClean = () => {};
+function closeEditor(d) { if (d.open) d.close(); }
 for (const d of [$('#edit'), $('#nedit')]) {
-  const warn = () => toast('Unsaved changes. Tap Save to keep them, or Cancel to discard.', 3500);
-  d.addEventListener('cancel', e => { e.preventDefault(); if (!isDirty(d)) closeEditor(d); else warn(); });   // Esc / Back
-  d.addEventListener('close', () => {
-    if (d.dataset.allow || !S.key) { d.dataset.allow = ''; return; }
-    if (formState(d) !== d.dataset.snap) { d.showModal(); warn(); }   // closed some other way: reopen with everything still filled in
-  });
-  // taps on the dimmed area around the editor never close it
-  d.addEventListener('click', e => { if (e.target === d && isDirty(d)) warn(); });
+  let downOutside = false;   // only a tap that starts and ends outside the card counts (not a text selection dragged out)
+  d.addEventListener('pointerdown', e => { downOutside = e.target === d; });
+  d.addEventListener('click', e => { if (e.target === d && downOutside) closeEditor(d); downOutside = false; });
 }
 function regen() { $('#g-out').textContent = genPassword(+$('#g-len').value, { lower: $('#g-lower').checked, upper: $('#g-upper').checked, digits: $('#g-digits').checked, symbols: $('#g-symbols').checked }); }
 ['g-lower', 'g-upper', 'g-digits', 'g-symbols'].forEach(id => $('#' + id).addEventListener('change', regen));
