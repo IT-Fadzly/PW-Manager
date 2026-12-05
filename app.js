@@ -390,8 +390,7 @@ function lock() {
   if (S.dek) S.dek.fill(0);
   S.dek = S.key = null; S.items = []; S.groups = []; S.filter = ''; S.editing = null;
   clearTimeout(S.idle);
-  if ($('#edit').open) $('#edit').close();
-  if ($('#nedit').open) $('#nedit').close();
+  closeEditor($('#edit')); closeEditor($('#nedit'));
   $('#noteForm').reset();
   if ($('#dlg').open) $('#dlg').close();
   $('#list').replaceChildren(); $('#q').value = '';
@@ -644,6 +643,22 @@ $('#q').addEventListener('input', renderList);
 $('#b-add').addEventListener('click', () => S.view === 'notes' ? openNote(null) : openEditor(null));
 
 /* ---------------- editor ---------------- */
+/* The editors close only through Save, Cancel or Delete. A tap outside, Esc or the phone's Back
+ * gesture never throws away what was typed: the editor stays open with a reminder. */
+const formState = d => JSON.stringify([...d.querySelectorAll('input,select,textarea')].map(x => x.type === 'checkbox' ? x.checked : x.value));
+const markClean = d => { d.dataset.snap = formState(d); };
+const isDirty = d => d.open && formState(d) !== d.dataset.snap;
+function closeEditor(d) { if (d.open) { d.dataset.allow = '1'; d.close(); } }   // the close event fires later, and clears the flag
+for (const d of [$('#edit'), $('#nedit')]) {
+  const warn = () => toast('Unsaved changes. Tap Save to keep them, or Cancel to discard.', 3500);
+  d.addEventListener('cancel', e => { e.preventDefault(); if (!isDirty(d)) closeEditor(d); else warn(); });   // Esc / Back
+  d.addEventListener('close', () => {
+    if (d.dataset.allow || !S.key) { d.dataset.allow = ''; return; }
+    if (formState(d) !== d.dataset.snap) { d.showModal(); warn(); }   // closed some other way: reopen with everything still filled in
+  });
+  // taps on the dimmed area around the editor never close it
+  d.addEventListener('click', e => { if (e.target === d && isDirty(d)) warn(); });
+}
 function regen() { $('#g-out').textContent = genPassword(+$('#g-len').value, { lower: $('#g-lower').checked, upper: $('#g-upper').checked, digits: $('#g-digits').checked, symbols: $('#g-symbols').checked }); }
 ['g-lower', 'g-upper', 'g-digits', 'g-symbols'].forEach(id => $('#' + id).addEventListener('change', regen));
 $('#g-len').addEventListener('input', e => { $('#g-len-v').textContent = e.target.value; regen(); });
@@ -653,7 +668,7 @@ $('#gen').addEventListener('toggle', e => e.target.open && regen());
 $('#e-pass').addEventListener('input', e => meter($('#e-meter'), null, e.target.value));
 $('#e-eye').addEventListener('click', () => { const p = $('#e-pass'); p.type = p.type === 'password' ? 'text' : 'password'; });
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copy($('#' + b.dataset.copy).value, b.dataset.copy === 'e-pass' ? 'Password copied' : 'Username copied')));
-$('#e-cancel').addEventListener('click', () => $('#edit').close());
+$('#e-cancel').addEventListener('click', () => closeEditor($('#edit')));
 const EXT_SVG = '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
 function syncOpen(inp, a) {
   const h = safeUrl(inp.value);
@@ -757,7 +772,7 @@ function openEditor(item) {
   $('#gen').open = !item;
   if (!item) { regen(); $('#e-pass').value = $('#g-out').textContent; }
   meter($('#e-meter'), null, $('#e-pass').value);
-  $('#edit').showModal();
+  $('#edit').showModal(); markClean($('#edit'));
   if (!item) $('#e-title').focus();
 }
 $('#editForm').addEventListener('submit', async e => {
@@ -770,7 +785,7 @@ $('#editForm').addEventListener('submit', async e => {
     for (const old of itemLogins(it).slice(1)) { const nw = data.logins.find(l => l.user === old.user); if (old.pass && nw && nw.pass !== old.pass) it.history = [{ pass: old.pass, user: old.user, until: now }, ...(it.history || [])].slice(0, 5); }
     Object.assign(it, data, { updated: now });
   } else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
-  try { await persist(); $('#edit').close(); renderList(); updateBackupUI(); toast('Saved'); }
+  try { await persist(); closeEditor($('#edit')); renderList(); updateBackupUI(); toast('Saved'); }
   catch (x) { toast('Save failed: ' + x.message, 5000); }
 });
 $('#e-del').addEventListener('click', async () => {
@@ -779,7 +794,7 @@ $('#e-del').addEventListener('click', async () => {
   // keep a tombstone so deletions sync to other devices
   for (const k of Object.keys(it)) if (!['id', 'created'].includes(k)) delete it[k];
   Object.assign(it, { deleted: true, updated: Date.now() });
-  await persist(); $('#edit').close(); renderList(); toast('Deleted');
+  await persist(); closeEditor($('#edit')); renderList(); toast('Deleted');
 });
 
 /* ---------------- notes & scripts ---------------- */
@@ -798,11 +813,11 @@ function openNote(item) {
   fillGroupSelect(item ? item.group || '' : S.filter.startsWith('g:') ? S.filter.slice(2) : '', $('#n-group'));
   $('#n-del').hidden = !item;
   $('#n-meta').textContent = item ? `Last changed ${new Date(item.updated).toLocaleString()}` : '';
-  $('#nedit').showModal();
+  $('#nedit').showModal(); markClean($('#nedit'));
   $(item ? '#n-body' : '#n-title').focus();
   if (item) { $('#n-body').setSelectionRange(0, 0); $('#n-body').scrollTop = 0; }
 }
-$('#n-cancel').addEventListener('click', () => $('#nedit').close());
+$('#n-cancel').addEventListener('click', () => closeEditor($('#nedit')));
 $('#n-copy').addEventListener('click', () => $('#n-body').value ? copy($('#n-body').value, 'Copied') : toast('Nothing to copy yet'));
 $('#n-wrap').addEventListener('change', e => { prefs.noteWrap = e.target.checked; savePrefs(); $('#n-body').classList.toggle('nowrap', !e.target.checked); });
 $('#n-body').addEventListener('keydown', e => {
@@ -818,7 +833,7 @@ $('#noteForm').addEventListener('submit', async e => {
   const it = S.editing;
   if (it) Object.assign(it, data, { updated: now });
   else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
-  try { await persist(); $('#nedit').close(); renderList(); updateBackupUI(); toast('Saved'); }
+  try { await persist(); closeEditor($('#nedit')); renderList(); updateBackupUI(); toast('Saved'); }
   catch (x) { toast('Save failed: ' + x.message, 5000); }
 });
 $('#n-del').addEventListener('click', async () => {
@@ -826,7 +841,7 @@ $('#n-del').addEventListener('click', async () => {
   if (!it || !(await confirmBox('Delete note?', `“${it.title}” will be permanently deleted.`, 'Delete'))) return;
   for (const k of Object.keys(it)) if (!['id', 'created'].includes(k)) delete it[k];
   Object.assign(it, { deleted: true, updated: Date.now() });
-  await persist(); $('#nedit').close(); renderList(); toast('Deleted');
+  await persist(); closeEditor($('#nedit')); renderList(); toast('Deleted');
 });
 
 /* ---------------- settings ---------------- */
