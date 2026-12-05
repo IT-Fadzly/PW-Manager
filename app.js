@@ -25,7 +25,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const STORE = 'keyvault.v1', PREFS = 'keyvault.prefs';
 const PBKDF2_ITER = 600000, REC_ITER = 210000;
 const DEFAULT_GROUPS = ['Personal', 'Office'];
-const S = { vault: null, dek: null, key: null, items: [], groups: [], gupd: 0, filter: '', openIds: new Set(), idle: null, hiddenAt: 0, editing: null };
+const S = { vault: null, dek: null, key: null, items: [], groups: [], gupd: 0, filter: '', view: 'pw', openIds: new Set(), idle: null, hiddenAt: 0, editing: null };
 let prefs = { autolock: 5 };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS) || '{}')); } catch {}
 const savePrefs = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} };
@@ -391,6 +391,8 @@ function lock() {
   S.dek = S.key = null; S.items = []; S.groups = []; S.filter = ''; S.editing = null;
   clearTimeout(S.idle);
   if ($('#edit').open) $('#edit').close();
+  if ($('#nedit').open) $('#nedit').close();
+  $('#noteForm').reset();
   if ($('#dlg').open) $('#dlg').close();
   $('#list').replaceChildren(); $('#q').value = '';
   $('#editForm').reset();
@@ -412,6 +414,15 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------------- vault list ---------------- */
 const live = () => S.items.filter(i => !i.deleted);
+const isNote = i => i.kind === 'note';
+/** Live items of the current section: passwords or notes & scripts. */
+const viewItems = () => live().filter(i => isNote(i) === (S.view === 'notes'));
+function setView(v) {
+  if (S.view === v) return;
+  S.view = v; S.filter = ''; $('#q').value = ''; renderList(); scrollTo(0, 0);
+}
+$('#t-pw').addEventListener('click', () => setView('pw'));
+$('#t-notes').addEventListener('click', () => setView('notes'));
 function enterVault() {
   renderList(); show('app'); bumpIdle(); updateBackupUI();
   if (prefs.gdrive && GCID) gValid() ? gSync(true) : (!iosStandalone && gConnect().then(() => gSync(true), () => updateBackupUI()));
@@ -442,7 +453,7 @@ const topGroups = () => allGroups().filter(g => !parentOf(g));
 const subGroups = top => allGroups().filter(g => sameGroup(parentOf(g), top));
 function groupDot(g) { const d = el('i', { class: 'dot' }); d.style.background = `hsl(${hue(parentOf(g) || g)} 60% 50%)`; return d; }
 function renderChips() {
-  const items = live(), count = f => items.filter(f).length;
+  const items = viewItems(), count = f => items.filter(f).length;
   const chip = (key, label, n, cls = '') => el('button', { class: 'chip ' + cls + (S.filter === key ? ' on' : ''), type: 'button', onclick: () => { S.filter = key; renderList(); } },
     label, n != null ? el('span', { class: 'n' }, String(n)) : null);
   const f = S.filter.startsWith('g:') ? S.filter.slice(2) : null;
@@ -471,18 +482,34 @@ function renderChips() {
 }
 function renderList() {
   renderChips();
+  const notes = S.view === 'notes';
+  for (const [id, v] of [['#t-pw', 'pw'], ['#t-notes', 'notes']]) { $(id).classList.toggle('on', S.view === v); $(id).setAttribute('aria-selected', String(S.view === v)); }
+  $('#t-pw-n').textContent = String(live().filter(i => !isNote(i)).length); $('#t-notes-n').textContent = String(live().filter(isNote).length);
+  $('#q').placeholder = notes ? 'Search notes & scripts' : 'Search passwords';
+  $('#b-add').title = notes ? 'Add note or script' : 'Add entry'; $('#b-add').setAttribute('aria-label', $('#b-add').title);
   const q = $('#q').value.trim().toLowerCase();
   const f = S.filter, fg = f.startsWith('g:') ? f.slice(2) : null;
   const byName = (a, b) => (b.fav - a.fav) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
-  const items = live()
-    .filter(i => q ? [i.title, itemIp(i), ...itemLogins(i).flatMap(l => [l.user, l.label, l.ip]), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
+  const items = viewItems()
+    .filter(i => q ? [i.title, i.ntype, i.body, itemIp(i), ...itemLogins(i).flatMap(l => [l.user, l.label, l.ip]), ...itemUrls(i), i.notes, i.group].some(x => (x || '').toLowerCase().includes(q))  // search covers all groups
       : !f ? true : f === '★' ? i.fav : f === '∅' ? !i.group : (parentOf(fg) ? sameGroup(i.group, fg) : isUnder(i.group, fg)))
     .sort(byName);
   const copyBtn = (label, fn, svg) => el('button', { class: 'icon sm', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(); } }, svg());
   const userSvg = () => svgEl('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>');
   const extSvg = () => svgEl('<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
   const keySvg = () => svgEl('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M19 4l2 2"/>');
+  const noteRow = (i, showGroup) => {
+    const av = el('div', { class: 'av note' }, svgEl('<path d="M4 17l6-6-6-6"/><path d="M12 19h8"/>'));
+    const lines = (i.body || '').replace(/\t/g, '    ').split('\n'), shown = lines.slice(0, 3).join('\n'), more = lines.length - 3;
+    return el('li', { class: 'item note', tabindex: 0, onclick: () => openNote(i), onkeydown: e => e.key === 'Enter' && openNote(i) },
+      av,
+      el('div', { class: 'meta' }, el('b', {}, i.title || '(untitled)', i.ntype ? el('em', { class: 'ntype' }, i.ntype) : null, i.fav ? el('span', { class: 'star' }, '★') : null),
+        showGroup && i.group ? el('span', {}, el('em', { class: 'gtag' }, labelOf(i.group))) : null,
+        i.body ? el('code', { class: 'npre' }, shown + (more > 0 ? `\n… ${more} more line${more === 1 ? '' : 's'}` : '')) : el('span', {}, 'Empty')),
+      i.body ? copyBtn('Copy content', () => copy(i.body, 'Copied'), () => svgEl(COPY_SVG)) : null);
+  };
   const row = (i, showGroup) => {
+    if (isNote(i)) return noteRow(i, showGroup);
     const sites = itemUrls(i).map(safeUrl).filter(Boolean), site = sites[0], logins = itemLogins(i).filter((l, n) => l.user || l.pass || (n > 0 && l.ip));
     const av = el('div', { class: 'av' }, (i.title || '?').trim().charAt(0).toUpperCase());
     av.style.background = `hsl(${hue(i.title || '')} 55% 48%)`;
@@ -531,7 +558,7 @@ i.user ? copyBtn('Copy username / ID', () => copy(i.user, 'ID copied'), userSvg)
   $('#list').replaceChildren(...rows);
   const e = $('#empty');
   e.hidden = items.length > 0;
-  e.textContent = !live().length ? 'No entries yet. Tap + to add one.' : q ? 'No matches.' : 'Nothing here yet. Tap + to add an entry.';
+  e.textContent = !viewItems().length ? (notes ? 'No notes yet. Tap + to save a command, script or any note.' : 'No entries yet. Tap + to add one.') : q ? 'No matches.' : (notes ? 'Nothing here yet. Tap + to add a note.' : 'Nothing here yet. Tap + to add an entry.');
 }
 function cleanGroupName(n) { return String(n || '').replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' ').slice(0, 30); }
 /** Prompt for a new group (optionally inside `parent`); returns its path or null. */
@@ -614,7 +641,7 @@ function svgEl(inner) {
   return s;
 }
 $('#q').addEventListener('input', renderList);
-$('#b-add').addEventListener('click', () => openEditor(null));
+$('#b-add').addEventListener('click', () => S.view === 'notes' ? openNote(null) : openEditor(null));
 
 /* ---------------- editor ---------------- */
 function regen() { $('#g-out').textContent = genPassword(+$('#g-len').value, { lower: $('#g-lower').checked, upper: $('#g-upper').checked, digits: $('#g-digits').checked, symbols: $('#g-symbols').checked }); }
@@ -678,7 +705,7 @@ function fixLoginRows() {
 }
 const ID_NAMES = ['AnyDesk', 'UltraViewer', 'TeamViewer', 'RustDesk', 'Chrome Remote Desktop', 'Remote Desktop (RDP)', 'Splashtop', 'VNC', 'Parsec', 'Zoho Assist', 'LogMeIn', 'SSH', 'Windows login', 'Router admin', 'Wi-Fi'];
 function fillIdNames() {
-  const used = live().flatMap(i => itemLogins(i).map(l => l.label)).filter(Boolean);
+  const used = live().filter(i => !isNote(i)).flatMap(i => itemLogins(i).map(l => l.label)).filter(Boolean);
   const names = [...new Set([...used, ...ID_NAMES])];
   $('#id-names').replaceChildren(...names.map(n => el('option', { value: n })));
 }
@@ -692,8 +719,7 @@ $('#e-addlogin').addEventListener('click', () => loginRow().focus());
 const editorUrls = () => [...document.querySelectorAll('#e-urls .e-url')].map(i => normUrl(i.value)).filter(Boolean);
 $('#e-addurl').addEventListener('click', () => urlRow().focus());
 
-function fillGroupSelect(value) {
-  const sel = $('#e-group');
+function fillGroupSelect(value, sel = $('#e-group')) {
   const gs = allGroups();
   if (value && !gs.some(g => sameGroup(g, value))) gs.push(value);
   sel.replaceChildren(el('option', { value: '' }, 'No group'),
@@ -702,12 +728,12 @@ function fillGroupSelect(value) {
   sel.value = gs.find(g => sameGroup(g, value)) || '';
   sel.dataset.prev = sel.value;
 }
-$('#e-group').addEventListener('change', async e => {
+for (const id of ['#e-group', '#n-group']) $(id).addEventListener('change', async e => {
   const sel = e.target;
   if (sel.value !== '__new__') { sel.dataset.prev = sel.value; return; }
   const prev = sel.dataset.prev || '';
   const n = await newGroup(null);
-  fillGroupSelect(n || prev);
+  fillGroupSelect(n || prev, sel);
 });
 function openEditor(item) {
   S.editing = item;
@@ -756,6 +782,53 @@ $('#e-del').addEventListener('click', async () => {
   await persist(); $('#edit').close(); renderList(); toast('Deleted');
 });
 
+/* ---------------- notes & scripts ---------------- */
+const NOTE_TYPES = ['Command', 'PowerShell', 'CMD / Batch', 'Bash', 'SQL', 'Python', 'Config', 'Note'];
+function openNote(item) {
+  S.editing = item;
+  $('#noteForm').reset();
+  $('#n-h').textContent = item ? 'Edit note' : 'New note / script';
+  $('#n-title').value = item?.title || '';
+  $('#n-type').value = item?.ntype || '';
+  const used = live().filter(isNote).map(i => i.ntype).filter(Boolean);
+  $('#note-types').replaceChildren(...[...new Set([...used, ...NOTE_TYPES])].map(n => el('option', { value: n })));
+  $('#n-body').value = item?.body || '';
+  $('#n-fav').checked = !!item?.fav;
+  $('#n-wrap').checked = prefs.noteWrap !== false; $('#n-body').classList.toggle('nowrap', !$('#n-wrap').checked);
+  fillGroupSelect(item ? item.group || '' : S.filter.startsWith('g:') ? S.filter.slice(2) : '', $('#n-group'));
+  $('#n-del').hidden = !item;
+  $('#n-meta').textContent = item ? `Last changed ${new Date(item.updated).toLocaleString()}` : '';
+  $('#nedit').showModal();
+  $(item ? '#n-body' : '#n-title').focus();
+  if (item) { $('#n-body').setSelectionRange(0, 0); $('#n-body').scrollTop = 0; }
+}
+$('#n-cancel').addEventListener('click', () => $('#nedit').close());
+$('#n-copy').addEventListener('click', () => $('#n-body').value ? copy($('#n-body').value, 'Copied') : toast('Nothing to copy yet'));
+$('#n-wrap').addEventListener('change', e => { prefs.noteWrap = e.target.checked; savePrefs(); $('#n-body').classList.toggle('nowrap', !e.target.checked); });
+$('#n-body').addEventListener('keydown', e => {
+  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  e.preventDefault();
+  const t = e.target, a = t.selectionStart, b = t.selectionEnd;
+  t.setRangeText('\t', a, b, 'end');
+});
+$('#noteForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const now = Date.now();
+  const data = { kind: 'note', title: $('#n-title').value.trim(), ntype: $('#n-type').value.trim(), body: $('#n-body').value, fav: $('#n-fav').checked, group: $('#n-group').value === '__new__' ? '' : $('#n-group').value };
+  const it = S.editing;
+  if (it) Object.assign(it, data, { updated: now });
+  else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
+  try { await persist(); $('#nedit').close(); renderList(); updateBackupUI(); toast('Saved'); }
+  catch (x) { toast('Save failed: ' + x.message, 5000); }
+});
+$('#n-del').addEventListener('click', async () => {
+  const it = S.editing;
+  if (!it || !(await confirmBox('Delete note?', `“${it.title}” will be permanently deleted.`, 'Delete'))) return;
+  for (const k of Object.keys(it)) if (!['id', 'created'].includes(k)) delete it[k];
+  Object.assign(it, { deleted: true, updated: Date.now() });
+  await persist(); $('#nedit').close(); renderList(); toast('Deleted');
+});
+
 /* ---------------- settings ---------------- */
 $('#b-settings').addEventListener('click', () => { renderSettings(); show('settings'); });
 $('#st-back').addEventListener('click', () => { renderList(); show('app'); });
@@ -770,7 +843,7 @@ function renderSettings() {
   $('#st-require').checked = !wr('pw').length;
   $('#st-autolock').value = String(prefs.autolock);
   updateBackupUI();
-  $('#st-info').textContent = `${live().length} entries · vault ${S.vault.vid.slice(0, 8)} · ${webauthnOK() ? 'security keys supported here' : 'security keys unavailable (needs HTTPS)'}`;
+  $('#st-info').textContent = `${live().filter(i => !isNote(i)).length} entries · ${live().filter(isNote).length} notes · vault ${S.vault.vid.slice(0, 8)} · ${webauthnOK() ? 'security keys supported here' : 'security keys unavailable (needs HTTPS)'}`;
 }
 $('#st-autolock').addEventListener('change', e => { prefs.autolock = +e.target.value; savePrefs(); bumpIdle(); });
 
@@ -987,7 +1060,7 @@ function updateBackupUI() {
 $('#st-csv').addEventListener('click', async () => {
   if (!(await confirmBox('Export unencrypted?', 'The CSV file will contain ALL your passwords in plain text. Anyone with the file can read them. Delete it as soon as you are done.', 'Export'))) return;
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls', 'ip'], ...live().flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [l.label ? `${i.title} (${l.label})` : i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' '), l.ip || itemIp(i)]))];
+  const rows = [['name', 'url', 'username', 'password', 'note', 'folder', 'other_urls', 'ip'], ...live().filter(i => !isNote(i)).flatMap(i => itemLogins(i).filter((l, n) => n === 0 || l.user || l.pass).map(l => [l.label ? `${i.title} (${l.label})` : i.title, itemUrls(i)[0] || '', l.user, loginPass(i, l), i.notes, i.group || '', itemUrls(i).slice(1).join(' '), l.ip || itemIp(i)]))];
   download(`keyvault-export-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 });
 $('#st-erase').addEventListener('click', async () => {
@@ -1092,7 +1165,7 @@ async function importCSV(text) {
   const col = (...names) => { for (const n of names) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
   const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), more: col('other_urls'), notes: col('note', 'notes', 'extra', 'comments'), group: col('folder', 'grouping', 'group', 'category') };
   if (c.pass < 0) return toast('CSV needs a “password” column', 4000);
-  const now = Date.now(), seen = new Set(live().map(i => `${i.title}|${i.user}|${i.pass}`));
+  const now = Date.now(), seen = new Set(live().filter(i => !isNote(i)).map(i => `${i.title}|${i.user}|${i.pass}`));
   let n = 0;
   for (const r of rows.slice(1)) {
     const g = k => (c[k] >= 0 ? (r[c[k]] || '').trim() : '');

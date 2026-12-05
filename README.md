@@ -14,6 +14,10 @@ A local-first, zero-server password manager that runs as an installable web app 
 
 Your data never leaves the device unless you export it. Backups are the encrypted vault file.
 
+## Notes & scripts
+
+The **Notes & scripts** tab stores commands, scripts, config snippets and free-text notes. Each note has a title, an optional type (PowerShell, Bash, SQL…), a group, and monospace content with one-tap copy. Notes are stored inside the same encrypted vault, so they sync with Google Drive and are included in backups. They are left out of CSV exports.
+
 ## Hosting (required for phone access and security keys)
 Browsers only allow WebAuthn on **HTTPS**. Host these files on any static HTTPS host. GitHub Pages is free:
 1. Create a GitHub repo and push this folder.

@@ -12,11 +12,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <title>KeyVault</title>
-<script src="guard.js?v=15" defer></script>
-<script src="config.js?v=15" defer></script>
-<script src="app.js?v=15" defer></script>
+<script src="guard.js?v=16" defer></script>
+<script src="config.js?v=16" defer></script>
+<script src="app.js?v=16" defer></script>
 </head>
 <body>
 <main>
@@ -83,6 +83,10 @@
   <div id="banner" class="banner" hidden>
     <span id="banner-t"></span>
     <button class="btn primary" id="banner-go" type="button">Back up now</button>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" class="tab on" id="t-pw" aria-selected="true">Passwords <span class="n" id="t-pw-n"></span></button>
+    <button type="button" role="tab" class="tab" id="t-notes" aria-selected="false">Notes &amp; scripts <span class="n" id="t-notes-n"></span></button>
   </div>
   <nav id="chips" class="chips" aria-label="Groups"></nav>
   <nav id="subchips" class="chips subchips" aria-label="Subgroups" hidden></nav>
@@ -219,6 +223,32 @@
       <button type="button" class="btn danger ghost" id="e-del">Delete</button>
       <span class="grow"></span>
       <button type="button" class="btn ghost" id="e-cancel">Cancel</button>
+      <button class="btn primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="nedit">
+  <form id="noteForm" class="card">
+    <h2 id="n-h">New note</h2>
+    <label>Title<input id="n-title" required autocomplete="off" placeholder="e.g. Restart IIS, Backup database, Wi-Fi setup"></label>
+    <div class="row two">
+      <label class="grow">Group<select id="n-group"></select></label>
+      <label class="grow">Type<input id="n-type" list="note-types" autocomplete="off" placeholder="e.g. PowerShell"></label>
+    </div>
+    <datalist id="note-types"></datalist>
+    <div class="lbl row nbar"><span class="grow">Content</span>
+      <label class="check sm"><input type="checkbox" id="n-wrap" checked> Wrap lines</label>
+      <button type="button" class="btn sm" id="n-copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>Copy</button>
+    </div>
+    <textarea id="n-body" class="mono" rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a command, script, config or any note here."></textarea>
+    <p class="hint">Encrypted like your passwords. The Tab key inserts a tab.</p>
+    <label class="check"><input type="checkbox" id="n-fav"> Favorite</label>
+    <p class="hint" id="n-meta"></p>
+    <div class="row">
+      <button type="button" class="btn danger ghost" id="n-del">Delete</button>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost" id="n-cancel">Cancel</button>
       <button class="btn primary" type="submit">Save</button>
     </div>
   </form>

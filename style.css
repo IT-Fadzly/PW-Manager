@@ -133,3 +133,16 @@ a.icon{text-decoration:none}a.icon.off{opacity:.4;cursor:not-allowed}
 .meta .ipline{display:flex;align-items:center;gap:8px;margin:2px 0 4px}
 .ipline code{font:600 .86rem/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted)}
 .ipline .icon.xs{width:28px;height:26px}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--field);border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:12px}
+.tab{font:inherit;font-weight:600;font-size:.92rem;border:0;border-radius:9px;background:transparent;color:var(--muted);padding:8px 6px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.tab.on{background:var(--card);color:var(--fg);box-shadow:var(--shadow)}
+.tab .n{font-size:.75rem;font-weight:700;background:var(--line);color:var(--muted);border-radius:99px;padding:1px 7px}.tab .n:empty{display:none}
+.mono,.npre{font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:4}
+textarea.mono{margin-top:6px;white-space:pre-wrap}textarea.mono.nowrap{white-space:pre;overflow-x:auto}
+.row.two{margin-top:0;gap:10px;align-items:flex-start}.row.two label{min-width:0}
+.nbar{margin-top:14px;font-size:.9rem;font-weight:600}.check.sm{margin:0;font-size:.85rem;font-weight:500;gap:6px}
+.btn.sm{min-height:36px;padding:5px 12px;font-size:.88rem}.btn.sm svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.av.note{background:color-mix(in srgb,var(--pri) 14%,var(--card));color:var(--pri)}.av.note svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.item.note{align-items:flex-start}
+.meta .ntype{display:inline-block;margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 7px;border-radius:99px;background:var(--field);border:1px solid var(--line);color:var(--muted);vertical-align:2px;font-style:normal}
+.meta .npre{display:block;margin:6px 0 2px;padding:7px 9px;background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--fg);white-space:pre;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
