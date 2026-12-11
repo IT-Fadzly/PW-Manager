@@ -390,7 +390,7 @@ function lock() {
   if (S.dek) S.dek.fill(0);
   S.dek = S.key = null; S.items = []; S.groups = []; S.filter = ''; S.editing = null;
   clearTimeout(S.idle);
-  closeEditor($('#edit')); closeEditor($('#nedit'));
+  closeEditor($('#edit')); closeEditor($('#nedit')); window.kvImportReset?.();
   $('#noteForm').reset();
   if ($('#dlg').open) $('#dlg').close();
   $('#list').replaceChildren(); $('#q').value = '';
@@ -557,7 +557,7 @@ i.user ? copyBtn('Copy username / ID', () => copy(i.user, 'ID copied'), userSvg)
   $('#list').replaceChildren(...rows);
   const e = $('#empty');
   e.hidden = items.length > 0;
-  e.textContent = !viewItems().length ? (notes ? 'No notes yet. Tap + to save a command, script or any note.' : 'No entries yet. Tap + to add one.') : q ? 'No matches.' : (notes ? 'Nothing here yet. Tap + to add a note.' : 'Nothing here yet. Tap + to add an entry.');
+  e.textContent = !viewItems().length ? (notes ? 'No notes yet. Tap + to save a command, script or any note.' : 'No entries yet. Tap + to add one, or bring in a whole list from Excel or your notes with Settings › Import from Excel / notes.') : q ? 'No matches.' : (notes ? 'Nothing here yet. Tap + to add a note.' : 'Nothing here yet. Tap + to add an entry.');
 }
 function cleanGroupName(n) { return String(n || '').replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' ').slice(0, 30); }
 /** Prompt for a new group (optionally inside `parent`); returns its path or null. */
@@ -1089,11 +1089,11 @@ $('#file').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   try {
-    const text = await f.text();
-    if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
-      if (fileMode === 'restore' || !S.key) return toast('Create or unlock a vault first, then import CSV from Settings.', 5000);
-      return importCSV(text);
+    if (/\.(csv|tsv|xlsx|xlsm|xls)$/i.test(f.name) || f.type === 'text/csv') {
+      if (fileMode === 'restore' || !S.key) return toast('Create or unlock a vault first, then use Settings › Import from Excel / notes.', 5000);
+      return window.kvImportFile(f);
     }
+    const text = await f.text();
     const v = JSON.parse(text);
     if (v.format !== 'keyvault' || !Array.isArray(v.wrappers) || !v.vid) throw new Error('Not a KeyVault backup file.');
     if (fileMode === 'restore') {
@@ -1156,42 +1156,6 @@ async function importBackup(v, opts = {}) {
   await persist(opts); busy(false); renderSettings();
   toast(`Merged: ${added} new, ${updated} updated`, 4000);
 }
-function parseCSV(t) {
-  const rows = []; let row = [], f = '', q = false;
-  for (let i = 0; i < t.length; i++) {
-    const c = t[i];
-    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
-    else if (c === '"') q = true;
-    else if (c === ',') { row.push(f); f = ''; }
-    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
-    else f += c;
-  }
-  if (f || row.length) { row.push(f); rows.push(row); }
-  return rows.filter(r => r.some(x => x.trim()));
-}
-async function importCSV(text) {
-  const rows = parseCSV(text.replace(/^﻿/, ''));
-  if (rows.length < 2) return toast('CSV has no rows');
-  const h = rows[0].map(x => x.trim().toLowerCase());
-  const col = (...names) => { for (const n of names) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
-  const c = { title: col('name', 'title', 'account'), user: col('username', 'login_username', 'login', 'user', 'email'), pass: col('password', 'login_password'), url: col('url', 'login_uri', 'website', 'uri', 'urls'), more: col('other_urls'), notes: col('note', 'notes', 'extra', 'comments'), group: col('folder', 'grouping', 'group', 'category') };
-  if (c.pass < 0) return toast('CSV needs a “password” column', 4000);
-  const now = Date.now(), seen = new Set(live().filter(i => !isNote(i)).map(i => `${i.title}|${i.user}|${i.pass}`));
-  let n = 0;
-  for (const r of rows.slice(1)) {
-    const g = k => (c[k] >= 0 ? (r[c[k]] || '').trim() : '');
-    const it = { id: b64u(rnd(12)), title: g('title') || g('url').split(/[\s,]+/)[0].replace(/^https?:\/\//, '').split('/')[0] || 'Imported', user: g('user'), pass: c.pass >= 0 ? r[c.pass] || '' : '', url: g('url'), notes: g('notes'), group: g('group').split(/[\\/]/).map(cleanGroupName).filter(Boolean).slice(0, 2).join('/'), fav: false, created: now, updated: now };
-    for (const gp of [parentOf(it.group), it.group]) if (gp && !hasGroup(gp)) { S.groups.push(gp); S.gupd = now; }
-    const us = [...g('url').split(/[\s,]+/), ...g('more').split(/[\s,]+/)].map(normUrl).filter(Boolean);
-    if (us.length) { it.url = us[0]; it.urls = us; }
-    const sig = `${it.title}|${it.user}|${it.pass}`;
-    if (seen.has(sig)) continue;
-    seen.add(sig); S.items.push(it); n++;
-  }
-  await persist(); renderSettings();
-  toast(`Imported ${n} entries. Delete the CSV file now, because it isn't encrypted.`, 6000);
-}
-
 
 /* ---------------- Google Drive sync ----------------
  * Uses OAuth 2.0 (token flow) with the narrow `drive.appdata` scope: the app can only see its own hidden

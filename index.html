@@ -12,11 +12,12 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=20">
 <title>KeyVault</title>
-<script src="guard.js?v=19" defer></script>
-<script src="config.js?v=19" defer></script>
-<script src="app.js?v=19" defer></script>
+<script src="guard.js?v=20" defer></script>
+<script src="config.js?v=20" defer></script>
+<script src="app.js?v=20" defer></script>
+<script src="import.js?v=20" defer></script>
 </head>
 <body>
 <main>
@@ -94,6 +95,47 @@
   <p id="empty" class="muted center" hidden>No entries yet. Tap <b>+</b> to add one.</p>
 </section>
 
+<!-- Bulk import -->
+<section id="import" hidden>
+  <header class="bar">
+    <button class="icon" id="im-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h2>Import passwords</h2>
+  </header>
+  <div class="stack">
+    <div class="card" id="im-src">
+      <h3>1. Get your list in</h3>
+      <p class="muted">Bring in a whole list at once instead of typing each password.</p>
+      <button class="btn primary block" id="im-pick" type="button">Choose Excel, CSV or text file</button>
+      <p class="hint">Excel (.xlsx), CSV, or a .txt file with your notes. Every sheet in the workbook is read.</p>
+      <div class="divider">or paste</div>
+      <textarea id="im-paste" class="mono" rows="7" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Copy the cells in Excel (with the heading row) and paste them here, or paste your notes, for example:
+
+Gmail
+user: me@gmail.com
+password: abc123
+
+CAPS SERVER | 674 257 871 | Pass@123 | 10.10.1.200"></textarea>
+      <button class="btn block" id="im-read" type="button">Read pasted text</button>
+      <input type="file" id="im-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.xls,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+    </div>
+    <div class="card" id="im-map" hidden>
+      <h3>2. Check the columns</h3>
+      <p class="muted" id="im-found"></p>
+      <label id="im-sheet-w">Sheet<select id="im-sheet"></select></label>
+      <label class="check mt" id="im-head-w"><input type="checkbox" id="im-head"> First row holds the column names</label>
+      <div id="im-cols" class="imcols"></div>
+      <label>Put entries without a group into<select id="im-group"></select></label>
+    </div>
+    <div class="card" id="im-prev" hidden>
+      <h3>3. Preview</h3>
+      <p class="muted" id="im-sum"></p>
+      <ul id="im-list" class="list impre"></ul>
+      <button class="btn primary block" id="im-go" type="button">Import</button>
+      <p class="hint">After importing, delete the original Excel or notes file (or keep it somewhere safe). It isn't encrypted.</p>
+    </div>
+  </div>
+</section>
+
 <!-- Settings -->
 <section id="settings" hidden>
   <header class="bar">
@@ -166,6 +208,7 @@
       </div>
       <p class="muted mt">To move your vault to another device, open the backup there and choose <b>Restore</b> (first time) or <b>Import / merge</b>. The newest edit of each entry wins. You can also import CSV exports from Chrome, Bitwarden, 1Password or LastPass.</p>
       <div class="row wrap">
+        <button class="btn primary" id="st-bulk" type="button">Import from Excel / notes</button>
         <button class="btn" id="st-import" type="button">Import / merge file</button>
         <button class="btn ghost" id="st-csv" type="button">Export CSV (unencrypted)</button>
       </div>
@@ -261,6 +304,6 @@
 <dialog id="dlg"></dialog>
 <div id="busy" hidden><div class="spinner"></div><p id="busy-t">Working…</p></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<input type="file" id="file" accept=".json,.txt,.csv,application/json,text/plain,text/csv" hidden>
+<input type="file" id="file" accept=".json,.txt,.csv,.xlsx,application/json,text/plain,text/csv" hidden>
 </body>
 </html>

@@ -148,3 +148,11 @@ textarea.mono{margin-top:6px;white-space:pre-wrap}textarea.mono.nowrap{white-spa
 .meta .npre{display:block;margin:6px 0 2px;padding:7px 9px;background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--fg);white-space:pre;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
 .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .hint a{color:var(--pri)}
+.imcols{display:grid;gap:10px;margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.imcol{border:1px solid var(--pri);border-radius:12px;padding:10px;display:grid;gap:8px;min-width:0}
+.imcol.off{border-color:var(--line);opacity:.75}
+.imh{display:flex;align-items:baseline;gap:8px;min-width:0}.imh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.imh small{color:var(--muted);flex:none}
+.ims{display:block;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--field);border-radius:8px;padding:6px 8px;white-space:pre;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.imcol select{padding:8px 10px}
+.impre{margin:10px 0}.impre .item{cursor:default}
+.imsheet{grid-column:1/-1;font-weight:700;font-size:.9rem;margin-top:6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
