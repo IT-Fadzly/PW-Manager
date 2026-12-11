@@ -559,9 +559,101 @@ i.user ? copyBtn('Copy username / ID', () => copy(i.user, 'ID copied'), userSvg)
   else if (!q && fg && !parentOf(fg) && subGroups(fg).length) rows = sections([fg, ...subGroups(fg)], g => parentOf(g) ? leafOf(g) : `${g} (general)`); // a group with subgroups
   else rows = items.map(i => row(i, !!q));
   $('#list').replaceChildren(...rows);
+  renderDupBar();
   const e = $('#empty');
   e.hidden = items.length > 0;
   e.textContent = !viewItems().length ? (notes ? 'No notes yet. Tap + to save a command, script or any note.' : 'No entries yet. Tap + to add one, or bring in a whole list from Excel or your notes with Settings › Import from Excel / notes.') : q ? 'No matches.' : (notes ? 'Nothing here yet. Tap + to add a note.' : 'Nothing here yet. Tap + to add an entry.');
+}
+/* ---------------- same name used more than once ---------------- */
+const nameKey = i => (i.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const dupSetKey = its => its.map(i => i.id).sort().join('+');
+/** Password entries that share a name, ignoring sets you chose to keep separate. */
+function dupGroups(only) {
+  const by = new Map();
+  for (const i of live()) { if (isNote(i)) continue; const k = nameKey(i); if (!k || (only && k !== only)) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(i); }
+  const ign = new Set(prefs.dupIgnore || []);
+  return [...by.values()].filter(g => g.length > 1 && (only || !ign.has(dupSetKey(g))));
+}
+function renderDupBar() {
+  const n = S.view === 'pw' ? dupGroups().length : 0;
+  $('#dupbar').hidden = !n;
+  if (n) $('#dup-t').textContent = n === 1 ? `“${dupGroups()[0][0].title}” is used by more than one entry.` : `${n} names are used by more than one entry.`;
+}
+$('#dup-go').addEventListener('click', () => reviewDups());
+const sameText = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+/** Merge `others` into `main`: their IDs (with their own password when it differs), websites, IP addresses and notes. */
+function combineInto(main, others) {
+  const out = itemLogins(main).map((l, n) => ({ label: l.label || '', user: l.user || '', pass: n ? l.pass || '' : '', ...(l.ip ? { ip: l.ip } : {}) }));
+  let pass = main.pass || '', ip = itemIp(main);
+  if (out[0].ip && out[0].ip === ip) delete out[0].ip;
+  const urls = [...itemUrls(main)], notes = main.notes ? [main.notes] : [];
+  let fav = !!main.fav;
+  if (!out[0].user && !pass) out.shift();          // the main entry had no login: the first combined one takes its place
+  for (const o of others) {
+    const oip = itemIp(o);
+    itemLogins(o).forEach((l, n) => {
+      const eff = loginPass(o, l), lip = n === 0 ? l.ip || oip : l.ip || '';
+      if (!l.user && !eff && !lip) return;
+      const same = out.find(x => sameText(x.user, l.user) && (x === out[0] ? pass : x.pass || pass) === eff);
+      if (same) { if (lip && lip !== ip && !same.ip) same.ip = lip; if (!same.label && l.label) same.label = l.label; return; }
+      if (!out.length) { pass = eff; if (!ip) ip = lip; out.push({ label: l.label || '', user: l.user || '', pass: '', ...(lip && lip !== ip ? { ip: lip } : {}) }); return; }
+      out.push({ label: l.label || '', user: l.user || '', pass: eff === pass ? '' : eff, ...(lip && lip !== ip ? { ip: lip } : {}) });
+    });
+    for (const u of itemUrls(o)) if (u && !urls.some(x => sameText(x, u))) urls.push(u);
+    if (o.notes && !notes.some(x => x.includes(o.notes.trim()))) notes.push(o.notes);
+    fav ||= !!o.fav;
+  }
+  if (!out.length) out.push({ label: '', user: '', pass: '' });
+  return { logins: out, user: out[0].user, pass, ip, urls, url: urls[0] || '', notes: notes.join('\n'), fav };
+}
+/** Review sets of entries that share a name, and combine them or keep them apart. */
+function reviewDups(only = null) {
+  const d = $('#dlg');
+  const mains = new Map();
+  const render = () => {
+    const groups = dupGroups(only);
+    if (!groups.length) { d.close(); return; }
+    const box = (g, k) => {
+      const key = dupSetKey(g);
+      if (!mains.has(key) || !g.some(i => i.id === mains.get(key))) mains.set(key, [...g].sort((a, b) => itemLogins(b).length - itemLogins(a).length || itemUrls(b).length - itemUrls(a).length || (a.created || 0) - (b.created || 0) || (b.updated || 0) - (a.updated || 0))[0].id);
+      const main = g.find(i => i.id === mains.get(key)), others = g.filter(i => i !== main);
+      const r = combineInto(main, others);
+      const pw = (i, l) => { const p = loginPass(i, l); return !p ? 'no password' : p === main.pass ? 'same password as main' : 'different password'; };
+      const card = i => {
+        const ls = itemLogins(i).filter(l => l.user || loginPass(i, l));
+        return el('label', { class: 'dupent' + (i === main ? ' main' : '') },
+          el('input', { type: 'radio', name: 'm' + k, checked: i === main, onchange: () => { mains.set(key, i.id); render(); } }),
+          el('div', {}, el('b', {}, i === main ? 'Keep as the main entry' : 'Add into the main entry'),
+            el('small', {}, [i.group ? labelOf(i.group) : 'No group', `changed ${new Date(i.updated || i.created || 0).toLocaleDateString()}`].join(' · ')),
+            el('ul', {}, ls.length ? ls.map(l => el('li', {}, l.label ? el('b', {}, l.label + ': ') : null, l.user || '(no ID)', el('em', {}, ' · ' + pw(i, l)), l.ip ? el('em', {}, ' · IP ' + l.ip) : null)) : el('li', { class: 'muted' }, 'No ID or password'),
+              itemIp(i) && !itemLogins(i)[0]?.ip ? el('li', {}, 'IP ' + itemIp(i)) : null,
+              ...itemUrls(i).map(u => el('li', { class: 'muted' }, u)))));
+      };
+      return el('section', { class: 'dupset' },
+        el('h3', {}, `“${main.title.trim()}” · ${g.length} entries`),
+        ...g.map(card),
+        el('div', { class: 'dupres' }, el('b', {}, 'After combining, one entry with:'),
+          el('ul', {}, r.ip ? el('li', {}, 'IP ' + r.ip) : null,
+            ...r.logins.map((l, n) => el('li', {}, l.label ? el('b', {}, l.label + ': ') : null, l.user || '(no ID)', el('em', {}, n === 0 || !l.pass ? ' · main password' : ' · its own password'), l.ip ? el('em', {}, ' · IP ' + l.ip) : null)),
+            ...r.urls.map(u => el('li', { class: 'muted' }, u)))),
+        el('div', { class: 'row wrap' },
+          el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+            const now = Date.now(), res = combineInto(main, others);
+            Object.assign(main, res, { updated: now });
+            for (const o of others) { for (const k2 of Object.keys(o)) if (!['id', 'created'].includes(k2)) delete o[k2]; Object.assign(o, { deleted: true, updated: now }); }
+            await persist(); toast(`Combined into one “${main.title.trim()}”`); render();
+          } }, 'Combine into one'),
+          el('button', { class: 'btn ghost', type: 'button', onclick: () => { prefs.dupIgnore = [...new Set([...(prefs.dupIgnore || []), key])]; savePrefs(); render(); } }, 'Keep separate')));
+    };
+    d.replaceChildren(el('div', { class: 'card' },
+      el('h2', {}, 'Same name, more than one entry'),
+      el('p', { class: 'muted' }, 'Combine them to keep every ID, website and IP address in one entry. Pick which entry to keep as the main one. The others are added into it and then removed.'),
+      ...groups.map(box),
+      el('div', { class: 'row' }, el('span', { class: 'grow' }), el('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Done'))));
+    if (!d.open) d.showModal();
+  };
+  d.onclose = () => renderList();
+  render();
 }
 function cleanGroupName(n) { return String(n || '').replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' ').slice(0, 30); }
 /** Prompt for a new group (optionally inside `parent`); returns its path or null. */
@@ -782,13 +874,17 @@ $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   const now = Date.now();
   const data = { title: $('#e-title').value.trim(), user: $('#e-user').value.trim(), logins: editorLogins(), ip: $('#e-ip').value.trim(), pass: $('#e-pass').value, url: editorUrls()[0] || '', urls: editorUrls(), notes: $('#e-notes').value, fav: $('#e-fav').checked, group: $('#e-group').value === '__new__' ? '' : $('#e-group').value };
-  const it = S.editing;
+  const it = S.editing, oldTitle = it?.title;
   if (it) {
     if (it.pass && it.pass !== data.pass) { it.history = [{ pass: it.pass, until: now }, ...(it.history || [])].slice(0, 5); }
     for (const old of itemLogins(it).slice(1)) { const nw = data.logins.find(l => l.user === old.user); if (old.pass && nw && nw.pass !== old.pass) it.history = [{ pass: old.pass, user: old.user, until: now }, ...(it.history || [])].slice(0, 5); }
     Object.assign(it, data, { updated: now });
   } else S.items.push({ id: b64u(rnd(12)), ...data, created: now, updated: now });
-  try { await persist(); closeEditor($('#edit')); renderList(); updateBackupUI(); toast('Saved'); }
+  try {
+    await persist(); closeEditor($('#edit')); renderList(); updateBackupUI(); toast('Saved');
+    const me = it || S.items[S.items.length - 1];
+    if ((!it || !sameText(oldTitle, me.title)) && dupGroups(nameKey(me)).length && await confirmBox(`“${me.title}” already exists`, 'Combine them into one entry? Their IDs, websites and IP addresses are added together.', 'Review & combine', false)) reviewDups(nameKey(me));
+  }
   catch (x) { toast('Save failed: ' + x.message, 5000); }
 });
 $('#e-del').addEventListener('click', async () => {

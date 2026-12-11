@@ -26,6 +26,10 @@ Your data never leaves the device unless you export it. Backups are the encrypte
 
 The app guesses what each column holds (name, username/ID, password, website, IP, notes, group, or remote IDs such as AnyDesk), shows a preview, and skips entries that are already in the vault. Everything is read in the browser and nothing is uploaded. Delete the original unencrypted file afterwards.
 
+## Same name used more than once
+
+When two or more password entries share a name (ignoring capitals and spaces), a notice appears above the list. **Review** shows each set side by side. **Combine into one** keeps one entry and adds the others' IDs (with their own password when it differs), websites, IP addresses and notes into it. **Keep separate** hides that set on this device. Saving an entry with a name that already exists offers the same choice.
+
 ## Notes & scripts
 
 The **Notes & scripts** tab stores commands, scripts, config snippets and free-text notes. Each note has a title, an optional type (PowerShell, Bash, SQL…), a group, and monospace content with one-tap copy. Notes are stored inside the same encrypted vault, so they sync with Google Drive and are included in backups. They are left out of CSV exports.

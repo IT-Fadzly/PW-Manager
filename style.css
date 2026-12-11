@@ -189,3 +189,13 @@ body.wide main{max-width:1280px}
 .imtable td.grp{min-width:150px}
 .imgrp{padding:6px 8px;font-size:.85rem;border-radius:8px}
 .imtable td.grp.own .imgrp{border-color:var(--pri)}
+.dupbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:color-mix(in srgb,var(--pri) 10%,var(--card));border:1px solid color-mix(in srgb,var(--pri) 40%,var(--line));border-radius:14px;padding:8px 10px 8px 14px;margin-bottom:10px;font-size:.92rem}
+.dupbar span{flex:1;min-width:180px}.dupbar .btn{min-height:36px;padding:5px 14px}
+.dupset{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.dupset h3{margin-bottom:8px}
+.dupent{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0 0;font-weight:400;cursor:pointer}
+.dupent.main{border-color:var(--pri);background:color-mix(in srgb,var(--pri) 7%,transparent)}
+.dupent input{width:18px;height:18px;margin-top:2px;flex:none;accent-color:var(--pri)}
+.dupent>div{min-width:0;flex:1}.dupent small{display:block;color:var(--muted);font-size:.8rem}
+.dupent ul{margin:6px 0 0;padding-left:18px;font-size:.88rem;overflow-wrap:anywhere}.dupent em{color:var(--muted);font-style:normal}
+.dupres{margin-top:10px;border:1px dashed var(--line);border-radius:12px;padding:10px;font-size:.9rem}.dupres ul{margin:6px 0 0;padding-left:18px;overflow-wrap:anywhere}.dupres em{color:var(--muted);font-style:normal}
