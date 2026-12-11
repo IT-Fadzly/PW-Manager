@@ -12,11 +12,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 <title>KeyVault</title>
-<script src="guard.js?v=18" defer></script>
-<script src="config.js?v=18" defer></script>
-<script src="app.js?v=18" defer></script>
+<script src="guard.js?v=19" defer></script>
+<script src="config.js?v=19" defer></script>
+<script src="app.js?v=19" defer></script>
 </head>
 <body>
 <main>
@@ -132,7 +132,7 @@
     </div>
     <div class="card" id="gd-card" hidden>
       <h3>Google Drive sync</h3>
-      <p class="muted">Keeps your phone and laptop in sync automatically through a private, hidden app folder in your Google Drive. Only the <b>encrypted</b> vault is uploaded, so Google can't read your passwords. The app can't see any of your other Drive files.</p>
+      <p class="muted">Keeps your phone and laptop in sync automatically through a private, hidden app folder in your Google Drive. Only the <b>encrypted</b> vault is uploaded, so Google can't read your passwords. The app can't see any of your other Drive files, only the ones it creates.</p>
       <p class="hint" id="gd-status"></p>
       <div class="row wrap">
         <button class="btn primary" id="gd-on" type="button">Turn on Google Drive sync</button>
@@ -150,6 +150,10 @@
       <div class="row wrap">
         <button class="btn primary" id="st-share" type="button">Share backup</button>
         <button class="btn" id="st-export" type="button">Download backup</button>
+      </div>
+      <div id="gs-box" hidden>
+        <div class="row wrap"><button class="btn" id="st-gsave" type="button"><svg viewBox="0 0 24 24"><path d="M17.5 19H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.6 11 4 4 0 0 1 17.5 19Z"/><path d="M12 16v-5M9.5 13.5 12 11l2.5 2.5"/></svg>Save to Google Drive</button></div>
+        <p class="hint" id="gs-t">Saves a dated, encrypted backup into a <b>KeyVault backups</b> folder you can see in your Google Drive.</p>
       </div>
       <div id="st-auto-box">
         <h3 class="mt">Auto‑backup to a folder</h3>

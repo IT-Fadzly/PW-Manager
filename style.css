@@ -146,3 +146,5 @@ textarea.mono{margin-top:6px;white-space:pre-wrap}textarea.mono.nowrap{white-spa
 .item.note{align-items:flex-start}
 .meta .ntype{display:inline-block;margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 7px;border-radius:99px;background:var(--field);border:1px solid var(--line);color:var(--muted);vertical-align:2px;font-style:normal}
 .meta .npre{display:block;margin:6px 0 2px;padding:7px 9px;background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--fg);white-space:pre;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+.btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hint a{color:var(--pri)}

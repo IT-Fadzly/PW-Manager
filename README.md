@@ -53,6 +53,10 @@ Settings → **Turn on Google Drive sync**. The vault syncs automatically betwee
 
 Because the app stays in "Testing" mode, Google shows a "Google hasn't verified this app" screen. That's expected for a personal app: click **Continue**.
 
+### Save to Google Drive (visible copy)
+
+**Settings → Manual backup → Save to Google Drive** puts a dated, encrypted backup (`keyvault-backup-YYYY-MM-DD.json`) in a normal **KeyVault backups** folder in My Drive, which you can see, download or move. Saving again on the same day replaces that day's file. This uses the `drive.file` scope, so the app can only see files it created itself. To restore, download a file from that folder and choose **Restore backup** in the app.
+
 ## Other backup options
 - **Share backup**: send the encrypted file to Drive, email and so on, through the share menu.
 - **Auto-backup to a folder** (Chrome/Edge on a computer): save every change to a file in a synced folder.

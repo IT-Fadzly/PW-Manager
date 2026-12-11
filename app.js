@@ -1058,6 +1058,10 @@ function updateBackupUI() {
   } else b.hidden = true;
   if (!S.vault) return;
   $('#st-last').textContent = `Last backup from this device: ${prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : 'never'}`;
+  $('#gs-box').hidden = !GCID;
+  const gt = $('#gs-t');
+  if (prefs.gsaveAt) gt.replaceChildren(`Last saved to Google Drive: ${new Date(prefs.gsaveAt).toLocaleString()} · `,
+    el('a', { href: 'https://drive.google.com/drive/folders/' + encodeURIComponent(prefs.gsaveFolder || ''), target: '_blank', rel: 'noopener noreferrer' }, `Open “${GS_FOLDER}” folder`));
   $('#st-auto-box').hidden = !fsOK;
   $('#st-auto').textContent = autoHandle ? 'Change backup file' : 'Choose backup file';
   $('#st-auto-off').hidden = !autoHandle;
@@ -1195,7 +1199,9 @@ async function importCSV(text) {
  */
 const GCID = (window.KV_CONFIG && window.KV_CONFIG.googleClientId) || '';
 const GAPI = 'https://www.googleapis.com';
-const G = { token: null, exp: 0, fileId: null, busy: false, again: false, timer: null, last: 0, err: '' };
+// drive.appdata: the hidden sync folder. drive.file: only files this app creates (the visible "KeyVault backups" copies).
+const G_SCOPES = 'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file';
+const G = { token: null, scope: '', exp: 0, fileId: null, busy: false, again: false, timer: null, last: 0, err: '' };
 const iosStandalone = navigator.standalone === true;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const gValid = () => !!G.token && Date.now() < G.exp;
@@ -1204,7 +1210,7 @@ let oauthPopupReturn = false;
   if (!/[#&]state=/.test(location.hash)) return;
   const h = new URLSearchParams(location.hash.slice(1));
   history.replaceState(null, '', location.pathname + location.search);
-  const msg = { state: h.get('state') || '', token: h.get('access_token'), exp: Date.now() + ((+h.get('expires_in') || 3600) - 60) * 1000, error: h.get('error') };
+  const msg = { state: h.get('state') || '', token: h.get('access_token'), scope: h.get('scope') || '', exp: Date.now() + ((+h.get('expires_in') || 3600) - 60) * 1000, error: h.get('error') };
   if (msg.state.startsWith('p.')) { // we are the sign-in popup: hand the token to the app window and close
     oauthPopupReturn = true;
     try { const bc = new BroadcastChannel('kv-oauth'); bc.postMessage(msg); bc.close(); } catch {}
@@ -1212,12 +1218,12 @@ let oauthPopupReturn = false;
     return;
   }
   let st = null; try { st = sessionStorage.getItem('kv-oauth-state'); sessionStorage.removeItem('kv-oauth-state'); } catch {}
-  if (st && st === msg.state && msg.token) { G.token = msg.token; G.exp = msg.exp; }
+  if (st && st === msg.state && msg.token) { G.token = msg.token; G.scope = msg.scope; G.exp = msg.exp; }
 })();
 function gAuthUrl(state) {
   return 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
     client_id: GCID, redirect_uri: REDIRECT, response_type: 'token', state,
-    scope: 'https://www.googleapis.com/auth/drive.appdata', include_granted_scopes: 'true' });
+    scope: G_SCOPES, include_granted_scopes: 'true' });
 }
 /** Must be called from a tap/click. Resolves once a token is available. */
 function gConnect() {
@@ -1240,7 +1246,7 @@ function gConnect() {
       const m = e.data || {};
       if (m.state !== st) return;
       if (m.error || !m.token) return done(rej, new Error(m.error === 'access_denied' ? 'Access was not granted.' : 'Sign-in failed: ' + (m.error || 'no token')));
-      G.token = m.token; G.exp = m.exp; done(res);
+      G.token = m.token; G.scope = m.scope || ''; G.exp = m.exp; done(res);
     };
   });
 }
@@ -1302,6 +1308,42 @@ async function gSync(quiet) {
   updateBackupUI(); if ($('#settings').hidden === false) renderSettings();
   if (G.again) { G.again = false; gSync(true); }
 }
+/* ---- "Save to Google Drive": a visible, dated copy in My Drive › KeyVault backups ---- */
+const GS_FOLDER = 'KeyVault backups';
+const gCanFile = () => gValid() && /auth\/drive\.file\b/.test(G.scope);
+const gq = s => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+async function gSaveCopy() {
+  const json = JSON.stringify(S.vault), ver = S.vault.updated, name = `keyvault-backup-${today()}.json`;
+  const list = async q => (await (await gFetch(`${GAPI}/drive/v3/files?spaces=drive&q=${encodeURIComponent(q)}&orderBy=createdTime&fields=files(id)`)).json()).files || [];
+  let folder = (await list(`name='${GS_FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`))[0]?.id;
+  if (!folder) folder = (await (await gFetch(`${GAPI}/drive/v3/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: GS_FOLDER, mimeType: 'application/vnd.google-apps.folder', description: 'Encrypted KeyVault backups. Restore one with “Restore backup” in the app.' }) })).json()).id;
+  const same = (await list(`name='${gq(name)}' and '${gq(folder)}' in parents and trashed=false`))[0]?.id;   // one file per day: today's copy is replaced
+  if (same) await gFetch(`${GAPI}/upload/drive/v3/files/${same}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: json });
+  else {
+    const fd = new FormData();
+    fd.append('metadata', new Blob([JSON.stringify({ name, parents: [folder], mimeType: 'application/json' })], { type: 'application/json' }));
+    fd.append('file', new Blob([json], { type: 'application/json' }));
+    await gFetch(`${GAPI}/upload/drive/v3/files?uploadType=multipart&fields=id`, { method: 'POST', body: fd });
+  }
+  prefs.gsaveAt = Date.now(); prefs.gsaveFolder = folder; savePrefs();
+  markBackedUp(ver); updateBackupUI();
+  toast(`Saved to Google Drive › ${GS_FOLDER} › ${name}`, 4000);
+}
+$('#st-gsave').addEventListener('click', () => {
+  // the Google sign-in pop-up must open straight from the tap, so connect first (no await before it)
+  const ready = gCanFile() ? Promise.resolve() : gConnect();
+  const btn = $('#st-gsave');
+  ready.then(() => {
+    if (!gCanFile()) throw new Error('nofile');
+    btn.disabled = true; busy(true, 'Saving to Google Drive…');
+    return gSaveCopy();
+  }).catch(e => {
+    if (e.message === 'nofile' || /error 403/.test(e.message)) { G.scope = ''; toast('Google did not allow access to the backup folder. Tap again and tick every box Google shows.', 6000); }
+    else if (e.message === 'auth') toast('Google sign-in expired. Tap Save to Google Drive again.', 5000);
+    else toast(gErr(e), 5000);
+  }).finally(() => { btn.disabled = false; busy(false); });
+});
 async function gConnectAndSync() {
   try { if (!gValid()) await gConnect(); await gSync(false); } catch (e) { toast(gErr(e), 5000); updateBackupUI(); }
 }
