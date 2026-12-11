@@ -476,7 +476,11 @@ function renderChips() {
     row.push(el('button', { class: 'chip sm add', type: 'button', onclick: async () => { const n = await newGroup(activeTop); if (n) { S.filter = 'g:' + n; } renderList(); } }, '＋ Subgroup'));
     sub.replaceChildren(...row); sub.hidden = false;
   } else { sub.hidden = true; sub.replaceChildren(); }
-  for (const c of document.querySelectorAll('.chips .chip.on')) c.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // keep the selected chip visible by scrolling the chip row sideways only (never the page)
+  for (const c of document.querySelectorAll('.chips .chip.on')) {
+    const n = c.parentElement, l = c.offsetLeft - n.offsetLeft;
+    if (l < n.scrollLeft || l + c.offsetWidth > n.scrollLeft + n.clientWidth) n.scrollLeft = Math.max(0, l - 16);
+  }
   if (f && !allGroups().some(g => sameGroup(g, f))) { S.filter = ''; return renderChips(); }
 }
 function renderList() {
@@ -647,6 +651,13 @@ $('#b-add').addEventListener('click', () => S.view === 'notes' ? openNote(null) 
 const markClean = () => {};
 function closeEditor(d) { if (d.open) d.close(); }
 for (const d of [$('#edit'), $('#nedit')]) {
+  // after Save / Cancel / Delete stay where you were in the list
+  let y = 0;
+  new MutationObserver(() => { if (d.open) y = scrollY; }).observe(d, { attributes: true, attributeFilter: ['open'] });
+  d.addEventListener('close', () => {
+    const back = () => scrollTo(0, Math.min(y, document.documentElement.scrollHeight - innerHeight));
+    back(); requestAnimationFrame(back); setTimeout(back, 60);    // the browser may scroll to the entry it refocuses
+  });
   let downOutside = false;   // only a tap that starts and ends outside the card counts (not a text selection dragged out)
   d.addEventListener('pointerdown', e => { downOutside = e.target === d; });
   d.addEventListener('click', e => { if (e.target === d && downOutside) closeEditor(d); downOutside = false; });
