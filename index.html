@@ -12,12 +12,12 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 <title>KeyVault</title>
-<script src="guard.js?v=20" defer></script>
-<script src="config.js?v=20" defer></script>
-<script src="app.js?v=20" defer></script>
-<script src="import.js?v=20" defer></script>
+<script src="guard.js?v=21" defer></script>
+<script src="config.js?v=21" defer></script>
+<script src="app.js?v=21" defer></script>
+<script src="import.js?v=21" defer></script>
 </head>
 <body>
 <main>
@@ -108,20 +108,29 @@
       <button class="btn primary block" id="im-pick" type="button">Choose Excel, CSV or text file</button>
       <p class="hint">Excel (.xlsx), CSV, or a .txt file with your notes. Every sheet in the workbook is read.</p>
       <div class="divider">or paste</div>
-      <textarea id="im-paste" class="mono" rows="7" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Copy the cells in Excel (with the heading row) and paste them here, or paste your notes, for example:
+      <textarea id="im-paste" class="mono" rows="7" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your notes as they are, for example:
 
 Gmail
-user: me@gmail.com
-password: abc123
+me@gmail.com
+abc123
 
-CAPS SERVER | 674 257 871 | Pass@123 | 10.10.1.200"></textarea>
+Wifi rumah
+wifi12345
+
+You can also paste cells copied from Excel."></textarea>
       <button class="btn block" id="im-read" type="button">Read pasted text</button>
       <input type="file" id="im-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.xls,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
     </div>
     <div class="card" id="im-map" hidden>
       <h3>2. Check the columns</h3>
       <p class="muted" id="im-found"></p>
-      <label id="im-sheet-w">Sheet<select id="im-sheet"></select></label>
+      <label id="im-split-w" hidden>Entries are separated by<select id="im-split">
+        <option value="blank">A blank line between entries</option>
+        <option value="2">Every 2 lines (name, password)</option>
+        <option value="3">Every 3 lines (name, username, password)</option>
+        <option value="4">Every 4 lines</option>
+      </select></label>
+      <label id="im-sheet-w">Show<select id="im-sheet"></select></label>
       <label class="check mt" id="im-head-w"><input type="checkbox" id="im-head"> First row holds the column names</label>
       <div id="im-cols" class="imcols"></div>
       <label>Put entries without a group into<select id="im-group"></select></label>

@@ -21,6 +21,7 @@ Your data never leaves the device unless you export it. Backups are the encrypte
 - **Excel (.xlsx):** every visible sheet is read. With several sheets, each sheet's name becomes a group.
 - **CSV** from Excel, Google Sheets, Chrome, Bitwarden, 1Password or LastPass.
 - **Pasted cells:** copy a range in Excel or Google Sheets and paste it.
+- **Notes written one value per line:** name, username, password (or just name and password), with a blank line between entries, or with no blank lines at all.
 - **Notes**, such as blocks of `user: …` / `password: …` lines, or one entry per line like `Router | admin | pass`.
 
 The app guesses what each column holds (name, username/ID, password, website, IP, notes, group, or remote IDs such as AnyDesk), shows a preview, and skips entries that are already in the vault. Everything is read in the browser and nothing is uploaded. Delete the original unencrypted file afterwards.
