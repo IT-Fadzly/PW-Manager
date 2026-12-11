@@ -156,3 +156,32 @@ textarea.mono{margin-top:6px;white-space:pre-wrap}textarea.mono.nowrap{white-spa
 .imcol select{padding:8px 10px}
 .impre{margin:10px 0}.impre .item{cursor:default}
 .imsheet{grid-column:1/-1;font-weight:700;font-size:.9rem;margin-top:6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+body.wide main{max-width:1280px}
+.imwork{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.imright{display:grid;gap:12px;min-width:0}
+.imtext{min-width:0}
+#im-text{margin-top:6px;white-space:pre;overflow:auto;height:42vh;min-height:220px;line-height:1.5;font-size:13.5px}
+@media (min-width:900px){
+  .imwork{grid-template-columns:minmax(280px,.75fr) minmax(0,1.25fr)}
+  .imwork.notext{grid-template-columns:minmax(0,1fr)}
+  .imtext{position:sticky;top:72px}
+  #im-text{height:calc(100dvh - 230px);resize:none}
+}
+.imlist{overflow-x:auto;margin:10px -4px}
+.imtable{width:100%;border-collapse:collapse;font-size:.9rem}
+.imtable th{text-align:left;font-size:.78rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.imtable td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.imtable tbody tr{cursor:pointer}.imtable tbody tr:hover{background:var(--field)}
+.imtable tr.cur{background:color-mix(in srgb,var(--pri) 16%,transparent)!important;box-shadow:inset 3px 0 0 var(--pri)}
+.imtable tr.dup td{opacity:.55}.imtable tr.dup td.nm{opacity:1}
+.imtable td.n{color:var(--muted);width:2.2em;text-align:right}
+.imtable td.nm b{display:block}
+.imtable td.pw{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+.imtable td.more{color:var(--muted);font-size:.84rem;min-width:120px}
+.imtable .none{color:var(--muted);opacity:.6}
+.imtable tr.skip td{color:var(--muted);font-size:.85rem}
+.tag{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:99px;background:var(--field);border:1px solid var(--line);color:var(--muted);margin-top:3px;white-space:nowrap}
+.tag.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);border-color:color-mix(in srgb,var(--warn) 45%,transparent);color:var(--warn);margin-left:4px}
+.imtop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 0}.imtop p{flex:1;min-width:200px;margin:0}
+.imright>*{min-width:0}
+.imtable{min-width:600px}.imtable td{overflow-wrap:break-word}.imtable td.nm{min-width:130px}

@@ -86,19 +86,21 @@
   /* ---------- text: pasted cells, CSV, or free-form notes ---------- */
   function splitDelim(t, d) {
     if (d === ',' || d === ';' || d === '\t') {     // CSV-style quoting
-      const rows = []; let row = [], f = '', q = false;
+      const rows = []; let row = [], f = '', q = false, line = 0, start = 0;
+      const end = () => { row.push(f); row.src = [start, line]; rows.push(row); row = []; f = ''; };
       for (let i = 0; i < t.length; i++) {
         const c = t[i];
-        if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+        if (c === '\r' && t[i + 1] === '\n') continue;
+        if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else { f += c; if (c === '\n' || c === '\r') line++; } }
         else if (c === '"' && !f.trim()) q = true;
         else if (c === d) { row.push(f); f = ''; }
-        else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+        else if (c === '\n' || c === '\r') { end(); line++; start = line; }
         else f += c;
       }
-      if (f || row.length) { row.push(f); rows.push(row); }
-      return rows.map(r => r.map(x => x.trim())).filter(r => r.some(Boolean));
+      if (f || row.length) end();
+      return rows.map(r => Object.assign(r.map(x => x.trim()), { src: r.src })).filter(r => r.some(Boolean));
     }
-    return t.split(/\r?\n/).filter(l => l.trim()).map(l => l.split(d).map(x => x.trim()));
+    return t.split(/\r?\n/).map((l, n) => Object.assign(l.split(d).map(x => x.trim()), { src: [n, n] })).filter(r => r.some(Boolean));
   }
   /** Pick the separator that splits most lines into the same number (≥2) of parts. */
   function guessDelim(t) {
@@ -121,10 +123,13 @@
     const lines = t.split(/\r?\n/), recs = [];
     let cur = null;
     const flush = () => { if (cur && (cur.user || cur.pass || cur.ids.length || cur.url || cur.ip)) recs.push(cur); cur = null; };
-    const fresh = () => (cur = { title: '', user: '', pass: '', url: '', ip: '', notes: [], group: '', ids: [] });
+    const fresh = () => (cur = { title: '', user: '', pass: '', url: '', ip: '', notes: [], group: '', ids: [], src: [ln, ln] });
+    let ln = -1;
     for (const raw of lines) {
+      ln++;
       const l = raw.trim();
       if (!l) { flush(); continue; }
+      if (cur) cur.src[1] = ln;
       const m = l.match(KV); let f = m && keyOf(m[1]); if (f === 'skip') f = 'notes';
       if (f) {
         const v = m[2].trim();
@@ -146,7 +151,7 @@
     if (!recs.length) return null;
     const idNames = [...new Set(recs.flatMap(r => r.ids.map(i => i[0])))];
     const head = ['Name', 'Username', 'Password', 'Website', 'IP address', 'Group', 'Notes', ...idNames];
-    const rows = recs.map(r => [r.title, r.user, r.pass, r.url, r.ip, r.group, r.notes.join('\n'), ...idNames.map(n => r.ids.find(i => i[0] === n)?.[1] || '')]);
+    const rows = recs.map(r => Object.assign([r.title, r.user, r.pass, r.url, r.ip, r.group, r.notes.join('\n'), ...idNames.map(n => r.ids.find(i => i[0] === n)?.[1] || '')], { src: r.src }));
     IM.notesMap = ['title', 'user', 'pass', 'url', 'ip', 'group', 'notes', ...idNames.map(() => 'id')];
     return [head, ...rows];
   }
@@ -165,7 +170,7 @@
     if (blocks.length >= 2 && blocks.filter(b => b.trim().split(/\r?\n/).length >= 2).length / blocks.length >= 0.6) return { sheets: lineSheets(t, 'blank'), kind: 'lines', split: 'blank' };
     if (lines.length >= 2 && blocks.length === 1) { const n = lines.length % 3 === 0 ? 3 : lines.length % 2 === 0 ? 2 : 3; return { sheets: lineSheets(t, n), kind: 'lines', split: String(n) }; }
     // one value per line, no structure: try "name user pass" separated by spaces
-    const sp = lines.map(l => l.trim().split(/\s{2,}|\s+/));
+    const sp = t.split(/\r?\n/).map((l, n) => Object.assign(l.trim().split(/\s{2,}|\s+/), { src: [n, n] })).filter(r => r.some(Boolean));
     if (sp.every(p => p.length === sp[0].length) && sp[0].length >= 2 && sp[0].length <= 5) return { rows: sp, kind: 'table' };
     const r = parseNotes(t);
     if (r) return { rows: r, kind: 'notes' };
@@ -175,12 +180,16 @@
   /** Notes written one value per line. Entries are split at blank lines (split = 'blank') or every N lines.
    *  Entries are grouped by how many lines they have, and each group gets its own column choices. */
   function lineSheets(t, split) {
-    const all = t.split(/\r?\n/).map(l => l.trim());
+    const all = t.split(/\r?\n/).map((l, n) => ({ l: l.trim(), n }));
     let blocks = [];
-    if (split === 'blank') { let cur = []; for (const l of all) { if (l) cur.push(l); else if (cur.length) { blocks.push(cur); cur = []; } } if (cur.length) blocks.push(cur); }
-    else { const ls = all.filter(Boolean), n = +split; for (let i = 0; i < ls.length; i += n) blocks.push(ls.slice(i, i + n)); }
+    if (split === 'blank') { let cur = []; for (const x of all) { if (x.l) cur.push(x); else if (cur.length) { blocks.push(cur); cur = []; } } if (cur.length) blocks.push(cur); }
+    else { const ls = all.filter(x => x.l), n = +split; for (let i = 0; i < ls.length; i += n) blocks.push(ls.slice(i, i + n)); }
     const by = new Map();
-    for (const b of blocks) { const n = Math.min(b.length, 6); if (!by.has(n)) by.set(n, []); by.get(n).push(n < 6 ? b : [...b.slice(0, 5), b.slice(5).join('\n')]); }
+    for (const bx of blocks) {
+      const b = bx.map(x => x.l), n = Math.min(b.length, 6);
+      if (!by.has(n)) by.set(n, []);
+      by.get(n).push(Object.assign(n < 6 ? b : [...b.slice(0, 5), b.slice(5).join('\n')], { src: [bx[0].n, bx[bx.length - 1].n] }));
+    }
     return [...by.keys()].sort((a, b) => by.get(b).length - by.get(a).length).map(n => {
       const rows = by.get(n), col = i => rows.map(r => r[i] || '').filter(Boolean);
       const share = (i, f) => col(i).filter(f).length / Math.max(1, col(i).length);
@@ -225,10 +234,12 @@
   }
 
   /* ---------- page ---------- */
+  const T = () => $('#im-text');
   function wipe() {
-    IM.sheets = []; IM.rows = []; IM.map = []; IM.notesMap = null; IM.raw = '';
-    $('#im-paste').value = ''; $('#im-cols').replaceChildren(); $('#im-list').replaceChildren();
-    $('#im-map').hidden = $('#im-prev').hidden = true; $('#im-src').hidden = false;
+    IM.sheets = []; IM.notesMap = null; IM.raw = ''; IM.file = ''; IM.list = [];
+    $('#im-paste').value = ''; T().value = ''; $('#im-cols').replaceChildren(); $('#im-list').replaceChildren();
+    $('#im-work').hidden = true; $('#im-src').hidden = false;
+    document.body.classList.remove('wide');
   }
   window.kvImportReset = wipe;
   function open() { wipe(); show('import'); }
@@ -242,43 +253,67 @@
   $('#im-read').addEventListener('click', () => {
     const t = $('#im-paste').value;
     if (!t.trim()) return toast('Paste your list first');
-    try { IM.raw = t; useResult(readText(t), 'Pasted'); } catch (x) { toast(x.message, 6000); }
+    try { IM.file = ''; startText(t, readText(t)); } catch (x) { toast(x.message, 6000); }
   });
   async function load(f) {
     try {
       if (/\.xls$/i.test(f.name)) throw new Error('Old .xls files can\'t be read. In Excel use File › Save As › Excel Workbook (.xlsx) or CSV, or copy the cells and paste them here.');
-      if (/\.(xlsx|xlsm)$/i.test(f.name) || /spreadsheetml/.test(f.type)) { busy(true, 'Reading workbook…'); const sh = await readXlsx(await f.arrayBuffer()); busy(false); return useSheets(sh, 'excel'); }
-      IM.raw = await f.text();
-      useResult(readText(IM.raw, f.name), f.name.replace(/\.\w+$/, ''));
+      if (/\.(xlsx|xlsm)$/i.test(f.name) || /spreadsheetml/.test(f.type)) {
+        busy(true, 'Reading workbook…'); const sh = await readXlsx(await f.arrayBuffer()); busy(false);
+        IM.raw = ''; $('#im-split-w').hidden = true; return useSheets(sh, 'excel');
+      }
+      const t = (await f.text()).replace(/^﻿/, '');
+      IM.file = f.name; startText(t, readText(t, f.name));
     } catch (x) { busy(false); toast(x.message, 7000); }
   }
   /** Called by app.js when a spreadsheet or CSV is picked through "Import / merge file". */
   window.kvImportFile = f => { open(); return load(f); };
-  function useResult(r, name) {
+  function startText(t, r) { IM.raw = t; T().value = t; useResult(r); }
+  function useResult(r, keep = false) {
     $('#im-split-w').hidden = r.kind !== 'lines';
-    if (r.kind === 'lines') { $('#im-split').value = r.split; return useSheets(r.sheets, 'lines'); }
-    useSheets([{ name, rows: r.rows }], r.kind);
+    if (r.kind === 'lines') { $('#im-split').value = r.split; return useSheets(r.sheets, 'lines', keep); }
+    useSheets([{ name: IM.file ? IM.file.replace(/\.\w+$/, '') : 'Pasted', rows: r.rows }], r.kind, keep);
   }
-  $('#im-split').addEventListener('change', e => { IM.notesMap = null; useSheets(lineSheets(IM.raw || '', e.target.value), 'lines'); });
-  function useSheets(sheets, kind) {
+  $('#im-split').addEventListener('change', e => { IM.notesMap = null; useSheets(lineSheets(T().value, e.target.value), 'lines'); });
+  // the text on the left can be fixed on the spot: the list updates as you type
+  let reTimer = null;
+  T().addEventListener('input', () => { clearTimeout(reTimer); reTimer = setTimeout(reparse, 300); });
+  function reparse() {
+    const t = T().value; IM.raw = t;
+    try {
+      if (IM.kind === 'lines') useSheets(lineSheets(t, $('#im-split').value), 'lines', true);
+      else useResult(readText(t, IM.file), true);
+    } catch (x) { IM.sheets = []; $('#im-cols').replaceChildren(); $('#im-found').textContent = x.message; renderPreview(); }
+  }
+  function useSheets(sheets, kind, keep = false) {
+    const old = keep ? IM.sheets : [], oldSel = $('#im-sheet').value;
     IM.sheets = sheets; IM.kind = kind;
-    for (const sh of sheets) guessSheet(sh, IM.notesMap || sh.lineMap ? !sh.lineMap : looksLikeHeader(sh.rows[0] || []));   // each sheet keeps its own columns
+    for (const sh of sheets) {
+      const prev = old.find(o => o.name === sh.name && o.userSet);
+      if (prev) { sh.head = prev.head; sh.map = [...prev.map]; sh.userSet = true; }      // keep what you picked while you edit the text
+      else guessSheet(sh, IM.notesMap || sh.lineMap ? !sh.lineMap : looksLikeHeader(sh.rows[0] || []));
+    }
     const multi = sheets.length > 1;
     $('#im-sheet-w').hidden = !multi;
     $('#im-sheet-w').firstChild.textContent = kind === 'lines' ? 'Show' : 'Sheet';
     $('#im-sheet').replaceChildren(...(multi ? [el('option', { value: '*' }, kind === 'lines' ? `All entries (${sheets.reduce((a, x) => a + x.rows.length, 0)})` : `All ${sheets.length} sheets (sheet name becomes the group)`)] : []),
       ...sheets.map((s, n) => el('option', { value: String(n) }, `${s.name} (${s.rows.length}${kind === 'lines' ? '' : ' rows'})`)));
-    $('#im-sheet').value = multi ? '*' : '0';
+    $('#im-sheet').value = keep && [...$('#im-sheet').options].some(o => o.value === oldSel) ? oldSel : multi ? '*' : '0';
     $('#im-head-w').hidden = !!IM.notesMap || kind === 'lines';
-    fillGroupSelect('', $('#im-group'));
+    $('#im-textcard').hidden = kind === 'excel';
+    $('#im-work').classList.toggle('notext', kind === 'excel');
+    if (!keep) fillGroupSelect('', $('#im-group'));
     renderCols();
-    $('#im-src').hidden = true; $('#im-map').hidden = $('#im-prev').hidden = false;
-    window.scrollTo(0, 0);
+    if (!keep) {
+      $('#im-src').hidden = true; $('#im-work').hidden = false;
+      document.body.classList.toggle('wide', kind !== 'excel');
+      window.scrollTo(0, 0);
+    }
   }
   function guessSheet(sh, head) { sh.head = head; sh.map = sh.lineMap && !head ? [...sh.lineMap] : IM.notesMap ? [...IM.notesMap] : guessMap(sh.rows, head); }
-  const chosen = () => $('#im-sheet').value === '*' ? IM.sheets : [IM.sheets[+$('#im-sheet').value]];
+  const chosen = () => $('#im-sheet').value === '*' ? IM.sheets : IM.sheets[+$('#im-sheet').value] ? [IM.sheets[+$('#im-sheet').value]] : [];
   $('#im-sheet').addEventListener('change', renderCols);
-  $('#im-head').addEventListener('change', e => { for (const sh of chosen()) guessSheet(sh, e.target.checked); renderCols(); });
+  $('#im-head').addEventListener('change', e => { for (const sh of chosen()) { guessSheet(sh, e.target.checked); sh.userSet = true; } renderCols(); });
   $('#im-group').addEventListener('change', async e => {
     const sel = e.target;
     if (sel.value === '__new__') { const n = await newGroup(null); fillGroupSelect(n || '', sel); }
@@ -287,7 +322,7 @@
   const letter = i => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + (i % 26));
   function renderCols() {
     const shs = chosen(), multi = shs.length > 1, out = [];
-    $('#im-head').checked = shs.every(sh => sh.head);
+    $('#im-head').checked = shs.length > 0 && shs.every(sh => sh.head);
     let n = 0;
     for (const sh of shs) {
       const rows = sh.rows, head = sh.head ? rows[0] : null, body = sh.head ? rows.slice(1) : rows;
@@ -297,12 +332,11 @@
       for (let i = 0; i < width; i++) {
         const samples = body.map(r => String(r[i] ?? '').trim()).filter(Boolean);
         if (!samples.length && !(head && head[i])) continue;
-        const sel = el('select', { 'aria-label': `${sh.name} column ${letter(i)}`, onchange: e => { sh.map[i] = e.target.value; box.classList.toggle('off', !e.target.value); renderPreview(); } }, FIELDS.map(([k, l]) => el('option', { value: k }, l)));
+        const sel = el('select', { 'aria-label': `${sh.name} ${sh.lineMap ? 'line ' + (i + 1) : 'column ' + letter(i)}`, onchange: e => { sh.map[i] = e.target.value; sh.userSet = true; box.classList.toggle('off', !e.target.value); renderPreview(); } }, FIELDS.map(([k, l]) => el('option', { value: k }, l)));
         sel.value = sh.map[i] || '';
-        const masked = sh.map[i] === 'pass';
         const box = el('div', { class: 'imcol' + (sh.map[i] ? '' : ' off') },
           el('div', { class: 'imh' }, el('b', {}, head && head[i] ? String(head[i]) : sh.lineMap ? `Line ${i + 1}${i === 5 ? '+' : ''}` : `Column ${letter(i)}`), el('small', {}, `${samples.length} filled`)),
-          el('code', { class: 'ims' }, samples.slice(0, 3).map(s => masked ? '•'.repeat(Math.min(10, s.length)) : s.split('\n')[0].slice(0, 40)).join('\n') || '(empty)'),
+          el('code', { class: 'ims' }, samples.slice(0, 3).map(s => s.split('\n')[0].slice(0, 40)).join('\n') || '(empty)'),
           sel);
         boxes.push(box);
       }
@@ -313,7 +347,7 @@
     $('#im-found').textContent = `${IM.kind === 'excel' ? 'Excel workbook' : IM.kind === 'notes' ? 'Notes' : IM.kind === 'cells' ? 'Pasted cells' : IM.kind === 'lines' ? 'Notes, one value per line' : 'List'}: ${n} ${IM.kind === 'lines' ? 'entr' + (n === 1 ? 'y' : 'ies') : 'row' + (n === 1 ? '' : 's')} found. Check what each ${IM.kind === 'lines' ? 'line' : 'column'} holds. The app has already filled in its best guess.`;
     renderPreview();
   }
-  /** Build the entries from the rows and the chosen columns. */
+  /** Build the entries from the rows and the chosen columns, in the same order as your text. */
   function build() {
     const shs = chosen(), multi = shs.length > 1;
     const defGroup = $('#im-group').value === '__new__' ? '' : $('#im-group').value;
@@ -321,7 +355,7 @@
     for (const sh of shs) {
       const head = sh.head ? sh.rows[0] : [];
       for (const r of sh.head ? sh.rows.slice(1) : sh.rows) {
-        const it = { title: '', user: '', pass: '', urls: [], ip: '', notes: [], group: '', sub: '', ids: [] };
+        const it = { title: '', user: '', pass: '', urls: [], ip: '', notes: [], group: '', sub: '', ids: [], src: r.src, sheet: sh };
         sh.map.forEach((f, i) => {
           const val = String(r[i] ?? '').trim();
           if (!f || !val) return;
@@ -332,7 +366,7 @@
           else if (it[f]) it.notes.push(`${name || f}: ${val}`);
           else it[f] = f === 'pass' ? String(r[i] ?? '') : val;
         });
-        if (!it.user && !it.pass && !it.ids.length && !it.urls.length && !it.ip) continue;
+        if (!it.user && !it.pass && !it.ids.length && !it.urls.length && !it.ip) { if (sh.lineMap && r.src) out.push({ skip: true, src: r.src, raw: r.join(' · ') }); continue; }
         if (!it.user && it.ids.length) { const f = it.ids.shift(); it.user = f.user; it.ulabel = f.label; }
         it.title = it.title || (it.urls[0] ? it.urls[0].replace(/^https?:\/\/(www\.)?/, '').split('/')[0] : '') || it.ip || it.user || 'Imported';
         let g = it.group.split(/[\\/›>]/).map(cleanGroupName).filter(Boolean);
@@ -342,29 +376,64 @@
         out.push(it);
       }
     }
+    if (out.every(i => i.src)) out.sort((a, b) => a.src[0] - b.src[0]);
     return out;
   }
+  const sigOf = i => `${i.title}|${i.user}|${i.pass}`;
   function renderPreview() {
-    const list = build();
-    const seen = new Set(live().filter(i => !isNote(i)).map(i => `${i.title}|${i.user}|${i.pass}`));
-    const dup = list.filter(i => seen.has(`${i.title}|${i.user}|${i.pass}`)).length;
-    const noPass = list.filter(i => !i.pass).length;
-    $('#im-sum').textContent = !list.length ? 'No entries yet. Set at least one column to Password, Username or Website.'
-      : `${list.length - dup} new entr${list.length - dup === 1 ? 'y' : 'ies'} will be added` + (dup ? `, ${dup} already in your vault will be skipped` : '') + (noPass ? `. ${noPass} have no password.` : '.');
-    $('#im-list').replaceChildren(...list.slice(0, 8).map(i => el('li', { class: 'item' },
-      el('div', { class: 'meta' }, el('b', {}, i.title), el('span', {}, [i.group ? labelOf(i.group) : '', i.ulabel ? `${i.ulabel}: ${i.user}` : i.user, i.pass ? '•'.repeat(8) : 'no password', i.ip && 'IP ' + i.ip, i.ids.length ? `+${i.ids.length} more ID${i.ids.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · '))))),
-      ...(list.length > 8 ? [el('li', { class: 'muted center' }, `…and ${list.length - 8} more`)] : []));
-    $('#im-go').disabled = list.length - dup <= 0;
-    $('#im-go').textContent = list.length - dup > 0 ? `Import ${list.length - dup} entr${list.length - dup === 1 ? 'y' : 'ies'}` : 'Import';
+    const all = build(), list = all.filter(i => !i.skip);
+    IM.list = all;
+    const seen = new Set(live().filter(i => !isNote(i)).map(sigOf)), mine = new Set();
+    for (const i of list) { i.dup = seen.has(sigOf(i)) ? 'vault' : mine.has(sigOf(i)) ? 'twice' : ''; mine.add(sigOf(i)); }
+    const add = list.filter(i => !i.dup).length, dup = list.length - add, noPass = list.filter(i => !i.pass).length, skipped = all.length - list.length;
+    $('#im-sum').textContent = !list.length ? 'Nothing to import yet. Set at least one line or column to Password, Username or Website.'
+      : `${add} new entr${add === 1 ? 'y' : 'ies'} will be added` + (dup ? `, ${dup} already there will be skipped` : '') + '.' + (noPass ? ` ${noPass} ha${noPass === 1 ? 's' : 've'} no password.` : '') + (skipped ? ` ${skipped} single line${skipped === 1 ? '' : 's'} can't be used.` : '');
+    const hasText = !$('#im-textcard').hidden, hasGroup = list.some(i => i.group);
+    let n = 0;
+    const cell = (v, cls = '') => el('td', { class: cls }, v || el('span', { class: 'none' }, '—'));
+    const rows = all.map(i => {
+      if (i.skip) return el('tr', { class: 'skip', title: 'Click to see it in your text', onclick: () => pick(i) }, el('td', { class: 'n' }, ''), el('td', { colspan: hasGroup ? 5 : 4 }, el('span', { class: 'tag warn' }, 'Not used'), ` “${i.raw}” has only one line. Add the missing lines, or put it next to its entry.`));
+      const more = [i.ulabel && `${i.ulabel} ID`, ...i.ids.map(x => `${x.label || 'ID'}: ${x.user}`), i.ip && `IP ${i.ip}`, ...i.urls, ...i.notes].filter(Boolean);
+      return el('tr', { class: i.dup ? 'dup' : '', title: hasText ? 'Click to see it in your text' : '', onclick: () => pick(i) },
+        el('td', { class: 'n' }, String(++n)),
+        el('td', { class: 'nm' }, el('b', {}, i.title), i.dup ? el('span', { class: 'tag' }, i.dup === 'vault' ? 'Already in vault' : 'Listed twice') : null),
+        cell(i.user), cell(i.pass, 'pw'), hasGroup ? cell(i.group ? labelOf(i.group) : '') : null,
+        el('td', { class: 'more' }, more.length ? more.join(' · ') : '', !i.pass ? el('span', { class: 'tag warn' }, 'No password') : null));
+    });
+    $('#im-list').replaceChildren(rows.length ? el('table', { class: 'imtable' },
+      el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Name'), el('th', {}, 'Username / ID'), el('th', {}, 'Password'), hasGroup ? el('th', {}, 'Group') : null, el('th', {}, 'Other'))),
+      el('tbody', {}, rows)) : '');
+    $('#im-go').disabled = add <= 0;
+    $('#im-go').textContent = add > 0 ? `Import ${add} entr${add === 1 ? 'y' : 'ies'}` : 'Import';
+    markCursor();
   }
+  /** Clicking an entry selects its lines in your text (and the other way round). */
+  function pick(i) {
+    if ($('#im-textcard').hidden || !i.src) return;
+    const t = T(), lines = t.value.split('\n');
+    const start = lines.slice(0, i.src[0]).reduce((a, l) => a + l.length + 1, 0);
+    const end = start + lines.slice(i.src[0], i.src[1] + 1).join('\n').length;
+    t.focus({ preventScroll: true }); t.setSelectionRange(start, end);
+    const lh = parseFloat(getComputedStyle(t).lineHeight) || 20;
+    t.scrollTop = Math.max(0, i.src[0] * lh - t.clientHeight / 3);
+    markCursor();
+  }
+  function markCursor() {
+    if ($('#im-textcard').hidden) return;
+    const t = T(), line = t.value.slice(0, t.selectionStart).split('\n').length - 1;
+    const trs = [...document.querySelectorAll('#im-list tbody tr')];
+    let hit = null;
+    IM.list.forEach((i, k) => { const on = document.activeElement === t && i.src && line >= i.src[0] && line <= i.src[1]; trs[k]?.classList.toggle('cur', on); if (on) hit = trs[k]; });
+    return hit;
+  }
+  for (const ev of ['click', 'keyup']) T().addEventListener(ev, () => { const tr = markCursor(); if (tr) tr.scrollIntoView({ block: 'nearest' }); });
   $('#im-go').addEventListener('click', async () => {
-    const list = build(), now = Date.now();
-    const seen = new Set(live().filter(i => !isNote(i)).map(i => `${i.title}|${i.user}|${i.pass}`));
+    const list = build().filter(i => !i.skip), now = Date.now();
+    const seen = new Set(live().filter(i => !isNote(i)).map(sigOf));
     let n = 0;
     for (const i of list) {
-      const sig = `${i.title}|${i.user}|${i.pass}`;
-      if (seen.has(sig)) continue;
-      seen.add(sig);
+      if (seen.has(sigOf(i))) continue;
+      seen.add(sigOf(i));
       for (const gp of [parentOf(i.group), i.group]) if (gp && !hasGroup(gp)) { S.groups.push(gp); S.gupd = now; }
       S.items.push({ id: b64u(rnd(12)), title: i.title, user: i.user, pass: i.pass, logins: [{ label: i.ulabel || '', user: i.user, pass: '' }, ...i.ids],
         ip: i.ip, url: i.urls[0] || '', urls: i.urls, notes: i.notes.join('\n'), fav: false, group: i.group, created: now, updated: now });
