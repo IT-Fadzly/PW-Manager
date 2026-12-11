@@ -12,12 +12,12 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 <title>KeyVault</title>
-<script src="guard.js?v=23" defer></script>
-<script src="config.js?v=23" defer></script>
-<script src="app.js?v=23" defer></script>
-<script src="import.js?v=23" defer></script>
+<script src="guard.js?v=24" defer></script>
+<script src="config.js?v=24" defer></script>
+<script src="app.js?v=24" defer></script>
+<script src="import.js?v=24" defer></script>
 </head>
 <body>
 <main>
@@ -131,6 +131,8 @@ You can also paste cells copied from Excel."></textarea>
       <div class="card" id="im-prev">
         <h3>2. Check the list</h3>
         <div class="imtop"><p class="muted" id="im-sum"></p><button class="btn primary" id="im-go" type="button">Import</button></div>
+        <label class="imall">Group for all entries<select id="im-group"></select></label>
+        <p class="hint">Or pick a group for each entry in the list below.</p>
         <div id="im-list" class="imlist"></div>
         <p class="hint">After importing, delete the original Excel or notes file (or keep it somewhere safe). It isn't encrypted.</p>
       </div>
@@ -146,7 +148,6 @@ You can also paste cells copied from Excel."></textarea>
         <label id="im-sheet-w">Show<select id="im-sheet"></select></label>
         <label class="check mt" id="im-head-w"><input type="checkbox" id="im-head"> First row holds the column names</label>
         <div id="im-cols" class="imcols"></div>
-        <label>Put entries without a group into<select id="im-group"></select></label>
       </div>
       </div>
     </div>

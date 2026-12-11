@@ -236,7 +236,7 @@
   /* ---------- page ---------- */
   const T = () => $('#im-text');
   function wipe() {
-    IM.sheets = []; IM.notesMap = null; IM.raw = ''; IM.file = ''; IM.list = [];
+    IM.sheets = []; IM.notesMap = null; IM.raw = ''; IM.file = ''; IM.list = []; IM.groupFor = new Map();
     $('#im-paste').value = ''; T().value = ''; $('#im-cols').replaceChildren(); $('#im-list').replaceChildren();
     $('#im-work').hidden = true; $('#im-src').hidden = false;
     document.body.classList.remove('wide');
@@ -302,7 +302,7 @@
     $('#im-head-w').hidden = !!IM.notesMap || kind === 'lines';
     $('#im-textcard').hidden = kind === 'excel';
     $('#im-work').classList.toggle('notext', kind === 'excel');
-    if (!keep) fillGroupSelect('', $('#im-group'));
+    if (!keep) { IM.groupFor = new Map(); fillAll(); }
     renderCols();
     if (!keep) {
       $('#im-src').hidden = true; $('#im-work').hidden = false;
@@ -314,13 +314,38 @@
   const chosen = () => $('#im-sheet').value === '*' ? IM.sheets : IM.sheets[+$('#im-sheet').value] ? [IM.sheets[+$('#im-sheet').value]] : [];
   $('#im-sheet').addEventListener('change', renderCols);
   $('#im-head').addEventListener('change', e => { for (const sh of chosen()) { guessSheet(sh, e.target.checked); sh.userSet = true; } renderCols(); });
+  /** "Group for all entries": puts every entry in one group. "Keep" leaves groups found in the file (sheet names, a Group column). */
+  function fillAll(value) {
+    const sel = $('#im-group');
+    fillGroupSelect(value === '__keep__' ? '' : value || '', sel);
+    const found = IM.sheets.length > 1 && IM.kind === 'excel' || IM.sheets.some(sh => sh.map.includes('group') || sh.map.includes('sub'));
+    if (found) { sel.prepend(el('option', { value: '__keep__' }, 'Keep the groups found in the file')); if (!value || value === '__keep__') sel.value = '__keep__'; }
+    sel.dataset.prev = sel.value;
+  }
   $('#im-group').addEventListener('change', async e => {
     const sel = e.target;
-    if (sel.value === '__new__') { const n = await newGroup(null); fillGroupSelect(n || '', sel); }
+    if (sel.value === '__new__') { const n = await newGroup(null); fillAll(n || sel.dataset.prev); }
+    sel.dataset.prev = sel.value;
+    IM.groupFor.clear();          // one choice for everything replaces the per-entry choices
     renderPreview();
   });
+  const keyOfEntry = i => `${i.title}|${i.user}`;
+  /** A group picker for one entry in the list. */
+  function rowGroup(i) {
+    const sel = el('select', { class: 'imgrp', 'aria-label': `Group for ${i.title}`, onclick: e => e.stopPropagation() });
+    fillGroupSelect(i.group, sel);
+    for (const o of sel.options) if (parentOf(o.value)) o.textContent = labelOf(o.value);   // “Personal › Bank” reads better in a small box
+    sel.addEventListener('change', async () => {
+      let v = sel.value;
+      if (v === '__new__') { v = await newGroup(null) || i.group; }
+      IM.groupFor.set(keyOfEntry(i), v || '');
+      renderPreview();
+    });
+    return sel;
+  }
   const letter = i => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + (i % 26));
   function renderCols() {
+    if (IM.sheets.length) fillAll($('#im-group').value);
     const shs = chosen(), multi = shs.length > 1, out = [];
     $('#im-head').checked = shs.length > 0 && shs.every(sh => sh.head);
     let n = 0;
@@ -350,7 +375,7 @@
   /** Build the entries from the rows and the chosen columns, in the same order as your text. */
   function build() {
     const shs = chosen(), multi = shs.length > 1;
-    const defGroup = $('#im-group').value === '__new__' ? '' : $('#im-group').value;
+    const all = $('#im-group').value, keepFound = all === '__keep__', defGroup = keepFound || all === '__new__' ? '' : all;
     const out = [];
     for (const sh of shs) {
       const head = sh.head ? sh.rows[0] : [];
@@ -372,7 +397,9 @@
         let g = it.group.split(/[\\/›>]/).map(cleanGroupName).filter(Boolean);
         if (!g.length && multi && !sh.noGroup) g = [cleanGroupName(sh.name)];
         if (it.sub) g = [g[0] || (defGroup ? defGroup.split('/')[0] : 'Imported'), cleanGroupName(it.sub)];
-        it.group = g.length ? g.slice(0, 2).join('/') : defGroup;
+        it.group = keepFound && g.length ? g.slice(0, 2).join('/') : defGroup;
+        const own = IM.groupFor.get(keyOfEntry(it));
+        if (own !== undefined) { it.group = own; it.own = true; }
         out.push(it);
       }
     }
@@ -388,7 +415,7 @@
     const add = list.filter(i => !i.dup).length, dup = list.length - add, noPass = list.filter(i => !i.pass).length, skipped = all.length - list.length;
     $('#im-sum').textContent = !list.length ? 'Nothing to import yet. Set at least one line or column to Password, Username or Website.'
       : `${add} new entr${add === 1 ? 'y' : 'ies'} will be added` + (dup ? `, ${dup} already there will be skipped` : '') + '.' + (noPass ? ` ${noPass} ha${noPass === 1 ? 's' : 've'} no password.` : '') + (skipped ? ` ${skipped} single line${skipped === 1 ? '' : 's'} can't be used.` : '');
-    const hasText = !$('#im-textcard').hidden, hasGroup = list.some(i => i.group);
+    const hasText = !$('#im-textcard').hidden, hasGroup = true;
     let n = 0;
     const cell = (v, cls = '') => el('td', { class: cls }, v || el('span', { class: 'none' }, '—'));
     const rows = all.map(i => {
@@ -397,7 +424,7 @@
       return el('tr', { class: i.dup ? 'dup' : '', title: hasText ? 'Click to see it in your text' : '', onclick: () => pick(i) },
         el('td', { class: 'n' }, String(++n)),
         el('td', { class: 'nm' }, el('b', {}, i.title), i.dup ? el('span', { class: 'tag' }, i.dup === 'vault' ? 'Already in vault' : 'Listed twice') : null),
-        cell(i.user), cell(i.pass, 'pw'), hasGroup ? cell(i.group ? labelOf(i.group) : '') : null,
+        cell(i.user), cell(i.pass, 'pw'), el('td', { class: 'grp' + (i.own ? ' own' : '') }, rowGroup(i)),
         el('td', { class: 'more' }, more.length ? more.join(' · ') : '', !i.pass ? el('span', { class: 'tag warn' }, 'No password') : null));
     });
     $('#im-list').replaceChildren(rows.length ? el('table', { class: 'imtable' },

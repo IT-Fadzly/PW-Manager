@@ -185,3 +185,7 @@ body.wide main{max-width:1280px}
 .imtop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 0}.imtop p{flex:1;min-width:200px;margin:0}
 .imright>*{min-width:0}
 .imtable{min-width:600px}.imtable td{overflow-wrap:break-word}.imtable td.nm{min-width:130px}
+.imall{margin-top:4px}
+.imtable td.grp{min-width:150px}
+.imgrp{padding:6px 8px;font-size:.85rem;border-radius:8px}
+.imtable td.grp.own .imgrp{border-color:var(--pri)}
